@@ -19,7 +19,7 @@ Requirements:
 - Redis for the nonce store in production, reached through `ext-redis` (phpredis) or `predis/predis`
 - Laravel Sanctum, for the default session binding
 
-## Upgrading to 1.0.0-beta.4
+## Upgrading to 1.0.0-beta.5
 
 - **The `api` middleware group is now sealed by default (R5).** On upgrade, every route of `routes/api.php` goes through `sealcomms` and `sealcomms.confirm`, so plain requests to those routes are refused. Before deploying:
   - list routes that must stay in clear (webhooks, health checks, public endpoints) in `excluded_routes`, and in `published_exclusions` for routes browsers call;
@@ -52,11 +52,11 @@ Until the packages are published with signed releases, **pin the core by commit 
 
 ```bash
 composer require "santosalan/sealcomms-laravel:1.0.x-dev#<laravel commit sha>" \
-                 "santosalan/sealcomms-php:1.0.x-dev#222f96acb2f19f56403e0b867f90d58a3c5a8632"
+                 "santosalan/sealcomms-php:1.0.x-dev#d1495fcc3e8d7af6d9b871c67a410ddde2070133"
 ```
 
-- `222f96acb2f19f56403e0b867f90d58a3c5a8632` is the core commit tagged `v1.0.0-beta.4`.
-- Take the adapter SHA from the `v1.0.0-beta.4` tag of this repository, then verify it: `git ls-remote git@github.com:Sealcomms/sealcomms-laravel.git v1.0.0-beta.4`.
+- `d1495fcc3e8d7af6d9b871c67a410ddde2070133` is the core commit tagged `v1.0.0-beta.5`.
+- Take the adapter SHA from the `v1.0.0-beta.5` tag of this repository, then verify it: `git ls-remote git@github.com:Sealcomms/sealcomms-laravel.git v1.0.0-beta.5`.
 - Both packages alias `main` to `1.0.x-dev`, and the explicit `1.0.x-dev` constraints allow these development versions, so you do not need to change `minimum-stability`.
 - To update, review the new commits, then replace the SHAs and run `composer update santosalan/sealcomms-php santosalan/sealcomms-laravel`.
 
@@ -523,6 +523,7 @@ The directory must belong to the PHP process user with mode `0700`. The adapter 
 | `client_response_invalid` | high | session reports (`/sealcomms/incidents`) |
 | `handshake_signature`, `details_signature`, `downgrade_attempt` | high | pre-login reports (unverified, truncated IP) |
 | `decrypt_failed`, `route_mismatch`, `file_invalid`, `plain_request` | medium | — |
+| `incident_state_unavailable` | medium | no private incident state location works, so state incidents are deduplicated per process only. Fix `incident_state_dir` (owner and mode 0700). |
 | `window_expired`, `missing_key`, `segment_out_of_range` | low | — |
 
 Uploads refused by PHP limits answer `413 payload_too_large` or `400 upload_failed`, without an incident.
