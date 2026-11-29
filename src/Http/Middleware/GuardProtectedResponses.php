@@ -17,8 +17,9 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Global middleware, prepended to the HTTP kernel:
  *
- * - a path over the limits of SPEC 4.6 is answered by the core with 414 route_too_long before
- *   Laravel routing could turn it into a 404;
+ * - a path under the API mount point over the limits of SPEC 4.6 is answered by the core with
+ *   414 route_too_long before Laravel routing reaches exclusions or turns it into a 404 (R3: the
+ *   guard is scoped to the mount point; other paths, e.g. web pages, are left to the application);
  * - on a protected path, an error answered outside the sealcomms middleware (maintenance mode,
  *   post_max_size, a global or earlier group middleware) never goes out with its body: it is
  *   replaced by a bare status message, so debug pages, exception messages and file paths
@@ -35,7 +36,8 @@ final class GuardProtectedResponses
         if (!$this->server->enabled()) {
             return $next($request);
         }
-        if (!RoutePattern::withinLimits(PathNormalizer::normalize(SealcommsMiddleware::rawPath($request)), true)) {
+        $raw = PathNormalizer::normalize(SealcommsMiddleware::rawPath($request));
+        if ($this->underMount($raw) && !RoutePattern::withinLimits($raw, true)) {
             return app(SealcommsMiddleware::class)->handle($request, $next);
         }
         $response = $next($request);
@@ -67,7 +69,14 @@ final class GuardProtectedResponses
         }
 
         // Unrouted requests (404, maintenance mode): protected when they are under the mount path.
-        return $config->mountPath === '' || $raw === $config->mountPath || str_starts_with($raw, $config->mountPath . '/');
+        return $this->underMount($raw);
+    }
+
+    private function underMount(string $raw): bool
+    {
+        $mount = $this->server->config->mountPath;
+
+        return $mount === '' || $raw === $mount || str_starts_with($raw, $mount . '/');
     }
 
     private static function bare(Response $response): Response
