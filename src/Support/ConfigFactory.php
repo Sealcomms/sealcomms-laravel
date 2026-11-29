@@ -16,10 +16,26 @@ final class ConfigFactory
         'bff_clients', 'bff_routes', 'require_route_signature', 'nonce_store', 'require_shared_store',
         'handshake_ttl', 'handshake_per_minute', 'handshake_max_outstanding', 'handshake_prefix_shares', 'replay_ttl', 'segment_mib',
         'parallel_segments', 'prelogin_reports_per_minute', 'session_reports_per_minute', 'skew_probe_minutes',
-        'trusted_proxies', 'endpoints', 'mount_path', 'handshake_routes', 'excluded_routes', 'published_exclusions',
+        'trusted_proxies', 'endpoints', 'api_mount', 'mount_path', 'handshake_routes', 'excluded_routes', 'published_exclusions',
         'response_headers', 'password_fields', 'handshake_server_time', 'host_store_identities',
         'incident_state_dir', 'incident_state_trust_owner',
     ];
+
+    /**
+     * api_mount, else the deprecated mount_path, else "/api".
+     *
+     * @param array<string, mixed> $settings
+     */
+    public static function mount(array $settings): string
+    {
+        foreach (['api_mount', 'mount_path'] as $key) {
+            if (is_string($settings[$key] ?? null)) {
+                return $settings[$key];
+            }
+        }
+
+        return '/api';
+    }
 
     /**
      * @param array<string, mixed> $settings
@@ -35,9 +51,12 @@ final class ConfigFactory
             }
         }
         // config() keeps env() conversions: "false" arrives as boolean false, which is still an explicit false.
-        if (isset($values['mount_path']) && is_string($values['mount_path'])) {
-            $mount = '/' . trim($values['mount_path'], '/');
-            $values['mount_path'] = $mount === '/' ? '' : $mount;
+        // "mount_path" (SEALCOMMS_MOUNT_PATH) is the deprecated alias of "api_mount".
+        $mount = self::mount($settings);
+        unset($values['mount_path']);
+        if (is_string($mount)) {
+            $mount = '/' . trim($mount, '/');
+            $values['api_mount'] = $mount === '/' ? '' : $mount;
         }
         $values['host_store_identities'] = array_values(array_unique(array_merge(
             array_map('strval', (array) ($values['host_store_identities'] ?? [])),

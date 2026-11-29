@@ -78,7 +78,7 @@ final class SealcommsMiddleware
     {
         $config = $this->server->config;
         $path = self::appPath(self::rawPath($request), $config->mountPath);
-        if (in_array($path, $config->endpoints, true)) {
+        if ($path === null || in_array($path, $config->endpoints, true)) {
             return false;
         }
         $name = $request->route()?->getName();
@@ -106,12 +106,19 @@ final class SealcommsMiddleware
         return $request->getPathInfo();
     }
 
-    public static function appPath(string $rawPath, string $mount): string
+    /**
+     * Path relative to api_mount (SPEC 4.7), or null outside the mount, where no list matches.
+     */
+    public static function appPath(string $rawPath, string $mount): ?string
     {
         $path = PathNormalizer::normalize($rawPath);
-        if ($mount !== '' && ($path === $mount || str_starts_with($path, $mount . '/'))) {
-            $path = substr($path, strlen($mount));
+        if ($mount === '') {
+            return $path;
         }
+        if ($path !== $mount && !str_starts_with($path, $mount . '/')) {
+            return null;
+        }
+        $path = substr($path, strlen($mount));
 
         return $path === '' ? '/' : $path;
     }

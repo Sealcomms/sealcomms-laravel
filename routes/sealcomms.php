@@ -3,7 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use Sealcomms\Laravel\Http\Controllers\EndpointController;
 
-$mount = (string) config('sealcomms.mount_path', '');
+$mount = \Sealcomms\Laravel\Support\ConfigFactory::mount((array) config('sealcomms', []));
 $mount = trim($mount, '/') === '' ? '' : '/' . trim($mount, '/');
 $endpoints = array_merge([
     'details' => '/sealcomms/details',

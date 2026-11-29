@@ -64,12 +64,12 @@ final class GuardProtectedResponses
         $config = $this->server->config;
         $raw = PathNormalizer::normalize(SealcommsMiddleware::rawPath($request));
         $path = SealcommsMiddleware::appPath($raw, $config->mountPath);
-        if (in_array($path, $config->endpoints, true)) {
+        if ($path !== null && in_array($path, $config->endpoints, true)) {
             return false;
         }
         $route = $request->route();
         $name = is_object($route) ? $route->getName() : null;
-        if ($config->excludedRoutes->matches($path, $name)) {
+        if ($path !== null && $config->excludedRoutes->matches($path, $name)) {
             return false;
         }
         // Routed requests: only routes behind the sealcomms middleware are protected.

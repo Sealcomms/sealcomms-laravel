@@ -115,7 +115,7 @@ final class CheckCommand extends Command
             }
             $path = SealcommsMiddleware::appPath('/' . ltrim($route->uri(), '/'), $config->mountPath);
             $name = $route->getName();
-            if (in_array($path, $config->endpoints, true) || $config->excludedRoutes->matches($path, $name) || $config->handshakeRoutes->matches($path, $name)) {
+            if ($path !== null && (in_array($path, $config->endpoints, true) || $config->excludedRoutes->matches($path, $name) || $config->handshakeRoutes->matches($path, $name))) {
                 continue;
             }
             $sealed++;

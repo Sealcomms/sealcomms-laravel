@@ -147,19 +147,23 @@ return [
     | Paths and routes (SPEC 4.1, 4.6)
     |--------------------------------------------------------------------------
     |
-    | "mount_path" is the API mount point: it is removed from request paths before
-    | endpoints and route patterns are matched (the path of the client's apiBase).
-    | Endpoint routes are registered at mount_path + endpoint.
+    | "api_mount" is the API mount point, the prefix of the API routes (routes/api.php
+    | uses /api). SPEC 4.7: excluded_routes, handshake_routes and published_exclusions
+    | are written relative to it (e.g. "/public/hook" for /api/public/hook), the client
+    | writes its lists relative to the path of its apiBase, and a path outside the mount
+    | matches no list. The endpoints are registered and recognised only under it.
+    | SEALCOMMS_MOUNT_PATH / "mount_path" are deprecated aliases.
     |
     | Route patterns: a pattern starting with "/" matches only request paths (relative
-    | to mount_path); any other pattern matches only Laravel route names. "*" matches one
+    | to api_mount); any other pattern matches only Laravel route names. "*" matches one
     | non-empty segment, "**" zero or more segments, "{name}" one captured segment. An
     | invalid pattern makes the state misconfigured. Clients match paths only, so use
     | path patterns in handshake_routes and excluded_routes and copy them to the client.
     |
     */
 
-    'mount_path' => env('SEALCOMMS_MOUNT_PATH', '/api'),
+    // null = the deprecated "mount_path" of an older published config, else "/api".
+    'api_mount' => env('SEALCOMMS_API_MOUNT', env('SEALCOMMS_MOUNT_PATH')),
 
     'endpoints' => [
         'details' => '/sealcomms/details',
@@ -185,8 +189,8 @@ return [
     // Routes outside the mechanism (e.g. third-party callbacks), e.g. ['/v1/webhooks/**'].
     'excluded_routes' => [],
 
-    // Path patterns clients may send in plain, relative to mount_path like the client's lists; signed in the
-    // details statement. Without BFF clients each one must be covered by excluded_routes (misconfigured otherwise).
+    // Path patterns clients may send in plain, relative to api_mount; signed in the details statement.
+    // Each one must be covered by excluded_routes (misconfigured otherwise).
     'published_exclusions' => [],
 
     // Host response headers moved into the sealed envelope (set-cookie and hop-by-hop headers are refused).
