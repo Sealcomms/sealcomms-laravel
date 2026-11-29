@@ -61,8 +61,14 @@ final class IntegrationTest extends TestCase
     public function test_cleared_mount_path_moves_the_endpoints(): void
     {
         $this->assertSame('/api', $this->app->make(\Sealcomms\Config\Config::class)->mountPath);
-        $this->reconfigure(['mount_path' => '/']);
+        $this->reconfigure(['api_mount' => '/']);
         $this->assertSame('', $this->app->make(\Sealcomms\Config\Config::class)->mountPath);
+
+        // Deprecated alias of an older published config.
+        $this->reconfigure(['api_mount' => null, 'mount_path' => '/v2']);
+        $this->assertSame('/v2', $this->app->make(\Sealcomms\Config\Config::class)->mountPath);
+        $this->reconfigure(['mount_path' => null]);
+        $this->assertSame('/api', $this->app->make(\Sealcomms\Config\Config::class)->mountPath);
     }
 
     public function test_config_and_migration_are_publishable(): void

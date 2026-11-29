@@ -73,4 +73,52 @@ final class ThirdReviewTest extends TestCase
             \Sealcomms\Laravel\SealcommsServiceProvider::incidentStateDir($this->app),
         );
     }
+
+    public function test_spec_142_lists_are_relative_to_the_api_mount(): void
+    {
+        $config = $this->app->make(Config::class);
+        $this->assertSame('/api', $config->mountPath);
+        $this->assertTrue($config->excludedRoutes->matches('/v1/public/ping'));
+
+        // Excluded relative to the mount: the public route stays in clear, a browser-absolute pattern matches nothing.
+        $this->send('GET', '/api/v1/public/ping')->assertStatus(200)->assertExactJson(['pong' => true]);
+        $this->reconfigure(['excluded_routes' => ['/api/v1/public/**']]);
+        $this->assertSame('missing_key', self::errorCode($this->send('GET', '/api/v1/public/ping')));
+    }
+
+    public function test_spec_142_published_exclusions_are_always_checked_for_coverage(): void
+    {
+        $secret = \Sealcomms\Laravel\Tests\Support\Vectors::load('bff-route.json')['secrets']['web'];
+        $this->reconfigure(['bff_clients' => [['web', $secret]], 'published_exclusions' => ['/v1/other/*']]);
+
+        $this->assertSame('misconfigured', $this->details()->json('sealcomms.state'));
+    }
+
+    public function test_spec_142_endpoints_are_recognised_only_under_the_mount(): void
+    {
+        $this->send('GET', '/api/sealcomms/details')->assertStatus(200);
+        $this->send('GET', '/sealcomms/details', ['accept' => 'application/json'])->assertStatus(404);
+    }
+
+    public function test_an_empty_enabled_flag_in_testing_warns_once_and_stays_on(): void
+    {
+        \Sealcomms\Laravel\SealcommsServiceProvider::resetWarnings();
+        putenv('SEALCOMMS_ENABLED=');
+        $_ENV['SEALCOMMS_ENABLED'] = $_SERVER['SEALCOMMS_ENABLED'] = '';
+        try {
+            $this->app['config']->set('sealcomms.enabled', '');
+            \Illuminate\Support\Facades\Log::shouldReceive('warning')->once()->withArgs(static fn (string $m): bool => str_contains($m, 'value="0"'));
+            $provider = new \Sealcomms\Laravel\SealcommsServiceProvider($this->app);
+            $provider->boot();
+            $provider->boot();
+            $this->reconfigure(['enabled' => '']);
+            $this->assertSame('secure', $this->details()->json('sealcomms.state'));
+
+            $this->reconfigure(['enabled' => '0']);
+            $this->assertSame('plain', $this->details()->json('sealcomms.state'));
+        } finally {
+            putenv('SEALCOMMS_ENABLED');
+            unset($_ENV['SEALCOMMS_ENABLED'], $_SERVER['SEALCOMMS_ENABLED']);
+        }
+    }
 }
