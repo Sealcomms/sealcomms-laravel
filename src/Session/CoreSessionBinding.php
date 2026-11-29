@@ -27,9 +27,16 @@ final class CoreSessionBinding implements SessionBinding
         return $laravel instanceof Request ? $this->binding->resolve($laravel) : null;
     }
 
-    public function attach(string $sessionId, #[\SensitiveParameter] string $binding): void
+    public function attach(string $sessionId, #[\SensitiveParameter] string $binding, ?string $bffClient): void
     {
-        $this->binding->attach($sessionId, $binding);
+        $this->binding->attach($sessionId, $binding, $bffClient);
+    }
+
+    public function confirm(ServerRequestInterface $request, string $sessionId): bool
+    {
+        $laravel = $request->getAttribute(RequestBridge::LARAVEL_REQUEST);
+
+        return $laravel instanceof Request && $this->binding->confirm($laravel, $sessionId);
     }
 
     public function detach(string $sessionId): void
