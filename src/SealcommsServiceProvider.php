@@ -162,8 +162,12 @@ final class SealcommsServiceProvider extends ServiceProvider
         ));
     }
 
+    private static bool $emptyFlagWarned = false;
+
     public function boot(): void
     {
+        $this->warnAboutEmptyEnabledFlag();
+
         $this->publishes([__DIR__ . '/../config/sealcomms.php' => $this->app->configPath('sealcomms.php')], ['sealcomms', 'sealcomms-config']);
         $this->publishes([
             __DIR__ . '/../database/migrations/add_sealcomms_binding_to_personal_access_tokens_table.php.stub' => $this->app->databasePath('migrations/' . date('Y_m_d_His') . '_add_sealcomms_binding_to_personal_access_tokens_table.php'),
@@ -296,6 +300,31 @@ final class SealcommsServiceProvider extends ServiceProvider
             $kernel->prependMiddlewareToGroup($group, SealcommsMiddleware::class);
             $kernel->appendMiddlewareToGroup($group, ConfirmSealcommsSession::class);
         }
+    }
+
+    /**
+     * PHPUnit turns <env name="SEALCOMMS_ENABLED" value="false"/> into an empty string, and an empty
+     * value keeps encryption ON (SPEC 4.4). Warn once per process in the testing environment.
+     */
+    private function warnAboutEmptyEnabledFlag(): void
+    {
+        if (self::$emptyFlagWarned || (string) $this->app['env'] !== 'testing') {
+            return;
+        }
+        $raw = \Illuminate\Support\Env::get('SEALCOMMS_ENABLED');
+        if ($raw !== '' || $this->app['config']->get('sealcomms.enabled') !== '') {
+            return;
+        }
+        self::$emptyFlagWarned = true;
+        $this->app->make('log')->warning('sealcomms: SEALCOMMS_ENABLED is set but empty, so encryption stays ON. In phpunit.xml use value="0" or value="off": PHPUnit turns value="false" into an empty string.');
+    }
+
+    /**
+     * @internal resets the once-per-process warning (tests)
+     */
+    public static function resetWarnings(): void
+    {
+        self::$emptyFlagWarned = false;
     }
 
     /**
