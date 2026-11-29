@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Sealcomms\Laravel;
 
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Sealcomms\Config\Config;
 use Sealcomms\Config\TransportState;
 use Sealcomms\Http\Attributes;
 use Sealcomms\Laravel\Contracts\SessionBinding;
 use Sealcomms\Server\OpenedRequest;
 use Sealcomms\Server\SealcommsServer;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Host-facing helpers: attach the binding at login, detach it at logout, inspect the request.
@@ -91,6 +94,38 @@ final class Sealcomms
         $id = $request->attributes->get(Attributes::SESSION_ID);
 
         return is_string($id) ? $id : null;
+    }
+
+    /**
+     * Storage download with a strong etag when the filesystem has one (S3 object ETag), so segmented
+     * downloads skip the content digest. Other disks get no ETag and the core digests the content once.
+     *
+     * @param array<string, string> $headers
+     */
+    public function download(FilesystemAdapter|string $disk, string $path, ?string $name = null, array $headers = []): StreamedResponse
+    {
+        $filesystem = is_string($disk) ? Storage::disk($disk) : $disk;
+        $etag = self::strongEtag($filesystem, $path);
+        if ($etag !== null && !array_key_exists('ETag', $headers)) {
+            $headers['ETag'] = '"' . $etag . '"';
+        }
+
+        return $filesystem->download($path, $name, $headers);
+    }
+
+    public static function strongEtag(FilesystemAdapter $filesystem, string $path): ?string
+    {
+        $adapter = $filesystem->getAdapter();
+        if (!str_contains($adapter::class, 'AwsS3')) {
+            return null;
+        }
+        try {
+            $etag = trim((string) $filesystem->checksum($path), '"');
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return preg_match('/^[\x21\x23-\x7e]{1,128}$/', $etag) === 1 ? $etag : null;
     }
 
     public function state(): TransportState

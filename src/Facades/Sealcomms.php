@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static bool isSealed(\Illuminate\Http\Request $request)
  * @method static string|null bffClient(\Illuminate\Http\Request $request)
  * @method static string|null sessionId(\Illuminate\Http\Request $request)
+ * @method static \Symfony\Component\HttpFoundation\StreamedResponse download(\Illuminate\Filesystem\FilesystemAdapter|string $disk, string $path, ?string $name = null, array $headers = [])
  * @method static \Sealcomms\Config\TransportState state()
  * @method static bool enabled()
  * @method static \Sealcomms\Config\Config config()
