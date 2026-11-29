@@ -42,7 +42,7 @@ final class RouteSignatureTest extends TestCase
     public function test_bff_route_signature_maps_the_browser_route(): void
     {
         $this->reconfigure(['bff_clients' => [['web', $this->secret]]]);
-        $login = $this->login();
+        $login = $this->loginViaBff();
         [$sealed, $response] = $this->viaBff($login, $this->secret);
 
         $opened = $this->open($login['binding'], $sealed, $response);

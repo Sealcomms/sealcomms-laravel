@@ -15,7 +15,10 @@ final class FlowTest extends TestCase
     public function test_details_match_the_secure_vector(): void
     {
         $vector = Vectors::case('details.json', 'details_secure');
-        $this->reconfigure(['signing_next_key' => Vectors::key('signing_next')['secret_key_b64']]);
+        $this->reconfigure([
+            'signing_next_key' => Vectors::key('signing_next')['secret_key_b64'],
+            'published_exclusions' => $vector['response']['sealcomms']['excluded_routes'],
+        ]);
         $response = $this->details();
 
         $response->assertStatus(200);

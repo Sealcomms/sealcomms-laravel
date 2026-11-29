@@ -16,11 +16,15 @@ final class TestRoutes
 {
     public const DOWNLOAD_SIZE = 1572864 + 1000;
 
+    /** Number of times an action with a side effect ran. */
+    public static int $actions = 0;
+
     public static function register(Router $router): void
     {
         $router->prefix('api')->group(function (Router $router): void {
             $router->sealcomms()->group(function (Router $router): void {
                 $router->get('/v1/public/ping', fn () => ['pong' => true]);
+                $router->get('/v1/public/ip', fn (Request $r) => ['ip' => $r->ip(), 'secure' => $r->isSecure()]);
                 $router->post('/v1/hooks/incoming', fn (Request $r) => ['received' => $r->all()])->name('webhooks.incoming');
                 $router->post('/v1/auth/login', function (Request $request) {
                     $user = User::query()->firstOrCreate(['email' => (string) $request->input('email')], [
@@ -58,6 +62,17 @@ final class TestRoutes
                     $router->delete('/v1/notes/{id}', fn (Request $request, string $id) => ['id' => $id, 'input' => $request->all()]);
                     $router->post('/v1/validate', fn (Request $request) => $request->validate(['title' => 'required']));
                     $router->get('/v1/empty', fn () => response()->noContent());
+                    $router->get('/v1/counter', function () {
+                        self::$actions++;
+
+                        return ['actions' => self::$actions];
+                    });
+                    $router->post('/v1/counter', function () {
+                        self::$actions++;
+
+                        return ['actions' => self::$actions];
+                    });
+                    $router->post('/v1/redirect', fn () => redirect('/api/v1/notes/7', 303)->header('x-internal', 'kept'));
                     $router->post('/v1/upload', function (Request $request) {
                         $request->validate(['doc' => 'required|file', 'title' => 'required']);
                         $describe = static fn (UploadedFile $f): array => [
@@ -78,6 +93,7 @@ final class TestRoutes
                     $router->put('/v1/raw', fn (Request $request) => [
                         'sha256' => hash('sha256', $request->getContent()),
                         'length' => strlen($request->getContent()),
+                        'type' => $request->header('content-type'),
                         'input' => $request->all(),
                     ]);
                     $router->get('/v1/download', fn () => response(self::downloadContent(), 200, [

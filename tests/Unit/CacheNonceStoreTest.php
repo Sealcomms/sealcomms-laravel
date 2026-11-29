@@ -15,7 +15,7 @@ final class CacheNonceStoreTest extends TestCase
 {
     public function test_add_put_and_single_take(): void
     {
-        $store = new CacheNonceStore(new Repository(new ArrayStore()), true);
+        $store = new CacheNonceStore(new Repository(new ArrayStore()), true, 'array://test');
 
         $this->assertTrue($store->add('n', 180));
         $this->assertFalse($store->add('n', 180));
@@ -29,7 +29,7 @@ final class CacheNonceStoreTest extends TestCase
     public function test_take_is_claimed_once_even_if_the_value_is_still_readable(): void
     {
         $cache = new Repository(new ArrayStore());
-        $store = new CacheNonceStore($cache, true);
+        $store = new CacheNonceStore($cache, true, 'array://test');
         $store->put('h', 'secret', 120);
         $cache->add('h:taken', 1, 60);
 
@@ -42,7 +42,7 @@ final class CacheNonceStoreTest extends TestCase
         $broken->method('add')->willThrowException(new \RuntimeException('connection refused'));
         $broken->method('get')->willThrowException(new \RuntimeException('connection refused'));
         $broken->method('put')->willThrowException(new \RuntimeException('connection refused'));
-        $store = new CacheNonceStore($broken, true);
+        $store = new CacheNonceStore($broken, true, 'broken://test');
 
         foreach ([fn () => $store->add('k', 1), fn () => $store->put('k', 'v', 1), fn () => $store->take('k')] as $call) {
             try {
@@ -72,7 +72,7 @@ final class CacheNonceStoreTest extends TestCase
         $broken = $this->createMock(\Illuminate\Contracts\Cache\Repository::class);
         $broken->method('add')->willThrowException(new \RuntimeException('down'));
         $this->reconfigure([]);
-        $this->app->instance(NonceStore::class, new CacheNonceStore($broken, true));
+        $this->app->instance(NonceStore::class, new CacheNonceStore($broken, true, 'broken://test'));
 
         $result = $this->sealed($login['token'], $login['binding'], 'GET', '/api/v1/notes');
         $result['response']->assertStatus(503);

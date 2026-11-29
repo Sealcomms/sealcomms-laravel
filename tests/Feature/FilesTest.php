@@ -69,6 +69,24 @@ final class FilesTest extends TestCase
         $this->assertContains('file_invalid', $this->incidentTypes());
     }
 
+    public function test_uploads_refused_by_php_limits_are_payload_too_large(): void
+    {
+        $login = $this->login();
+        $sealed = \Sealcomms\Client\RequestSealer::seal($login['binding'], self::NOW, 'POST', '/api/v1/upload', '', ['title' => 'x'], null, [
+            'f0' => new \Sealcomms\Envelope\FileManifestEntry('doc', 'big.bin', 'application/octet-stream', 3, random_bytes(16)),
+        ]);
+        $path = tempnam($this->scratch, 'part');
+        $response = $this->send('POST', '/api/v1/upload', [
+            'authorization' => 'Bearer ' . $login['token'],
+            'content-type' => 'multipart/form-data; boundary=x',
+        ], null, [], ['request' => $sealed->payload], ['f0' => new \Illuminate\Http\UploadedFile($path, 'f0', null, UPLOAD_ERR_INI_SIZE, true)]);
+
+        $response->assertStatus(413);
+        $this->assertSame('payload_too_large', self::errorCode($response));
+        $this->assertNotContains('file_invalid', $this->incidentTypes());
+        $this->assertSame(0, TestRoutes::$actions);
+    }
+
     public function test_raw_sealed_body_replaces_the_request_body(): void
     {
         $login = $this->login();
@@ -76,7 +94,19 @@ final class FilesTest extends TestCase
         $result = $this->rawUpload($login['token'], $login['binding'], 'PUT', '/api/v1/raw', $content, ['kind' => ' image ']);
 
         $opened = $this->open($login['binding'], $result['sealed'], $result['response']);
-        $this->assertSame(['sha256' => hash('sha256', $content), 'length' => 140000, 'input' => ['kind' => 'image']], $opened['data']);
+        $this->assertSame(['sha256' => hash('sha256', $content), 'length' => 140000, 'type' => 'application/octet-stream', 'input' => ['kind' => 'image']], $opened['data']);
+    }
+
+    public function test_a_raw_json_typed_body_is_never_parsed(): void
+    {
+        $login = $this->login();
+        $content = '{"title":"from body"}';
+        $result = $this->rawUpload($login['token'], $login['binding'], 'PUT', '/api/v1/raw', $content, ['kind' => 'doc'], 'application/json');
+
+        $opened = $this->open($login['binding'], $result['sealed'], $result['response']);
+        $this->assertSame('application/json', $opened['data']['type']);
+        $this->assertSame(['kind' => 'doc'], $opened['data']['input']);
+        $this->assertSame(hash('sha256', $content), $opened['data']['sha256']);
     }
 
     public function test_segmented_download_of_generated_content(): void

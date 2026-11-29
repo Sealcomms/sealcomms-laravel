@@ -23,6 +23,9 @@ trait SealcommsClient
 {
     protected string $host = 'app.example.test';
 
+    /** Keep the guards' cached users between calls (e.g. after actingAs()). */
+    protected bool $keepGuards = false;
+
     /**
      * @param array<string, string> $headers
      * @param array<string, mixed> $server
@@ -36,6 +39,10 @@ trait SealcommsClient
             $server[in_array($key, ['CONTENT_TYPE', 'CONTENT_LENGTH'], true) ? $key : 'HTTP_' . $key] = $value;
         }
         $server += ['REMOTE_ADDR' => '203.0.113.5'];
+        // Every call is a new request: drop the user the guards cached during the previous one.
+        if (!$this->keepGuards) {
+            $this->app['auth']->forgetGuards();
+        }
 
         return $this->call($method, 'https://' . $this->host . $target, $parameters, [], $files, $server, $content);
     }
@@ -154,10 +161,10 @@ trait SealcommsClient
      *
      * @return array{sealed: SealedRequest, response: TestResponse}
      */
-    protected function rawUpload(string $token, string $binding, string $method, string $path, string $content, mixed $data = null): array
+    protected function rawUpload(string $token, string $binding, string $method, string $path, string $content, mixed $data = null, string $type = 'application/octet-stream'): array
     {
         $prefix = random_bytes(Protocol::PREFIX_BYTES);
-        $sealed = RequestSealer::seal($binding, $this->clock->now()->getTimestamp(), $method, $path, '', $data, null, null, new BodyDescriptor($prefix, strlen($content)));
+        $sealed = RequestSealer::seal($binding, $this->clock->now()->getTimestamp(), $method, $path, '', $data, null, null, new BodyDescriptor($prefix, strlen($content), $type));
         $response = $this->send($method, $path, [
             'authorization' => 'Bearer ' . $token,
             'accept' => 'application/json',
@@ -188,7 +195,7 @@ trait SealcommsClient
         $now = $this->clock->now()->getTimestamp();
         foreach ([0, -60, 60] as $delta) {
             $minute = TimeFormat::minute($now + $delta);
-            $plain = SecretBox::open($box, $nonce, Kdf::minuteKey($binding, $minute));
+            $plain = SecretBox::open($box, $nonce, Kdf::minuteKey($binding, $minute, Kdf::RESPONSE));
             if ($plain === null) {
                 continue;
             }
@@ -198,7 +205,7 @@ trait SealcommsClient
             $this->assertSame($sealed->nonceBase64(), $envelope['rid']);
             $this->assertSame($sealed->envelope->method, $envelope['method']);
             $this->assertSame($sealed->envelope->path, $envelope['path']);
-            $envelope['_minute_key'] = Kdf::minuteKey($binding, $minute);
+            $envelope['_minute_key'] = Kdf::minuteKey($binding, $minute, Kdf::RESPONSE);
 
             return $envelope;
         }

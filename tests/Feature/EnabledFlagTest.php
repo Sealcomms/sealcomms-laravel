@@ -60,7 +60,7 @@ final class EnabledFlagTest extends TestCase
 
     public function test_explicit_false_in_production_stays_on_and_raises_an_incident(): void
     {
-        $this->reconfigure(['enabled' => false, 'nonce_store_shared' => true], 'production');
+        $this->production(['enabled' => false]);
 
         $this->assertSame('secure', $this->details()->json('sealcomms.state'));
         $this->assertSame('missing_key', self::errorCode($this->send('GET', '/api/v1/notes')));
@@ -70,10 +70,24 @@ final class EnabledFlagTest extends TestCase
         $this->assertSame(1, count(array_filter($this->incidentTypes(), static fn (string $t): bool => $t === 'production_disable_attempt')));
     }
 
-    public function test_production_follows_the_configured_environment_names(): void
+    /**
+     * @return iterable<string, array{0: string, 1: string}>
+     */
+    public static function environments(): iterable
     {
-        $this->reconfigure(['enabled' => 'off', 'production_environments' => ['prod', 'production'], 'nonce_store_shared' => true], 'prod');
+        yield 'local' => ['local', 'plain'];
+        yield 'testing' => ['testing', 'plain'];
+        yield 'development' => [' Development ', 'plain'];
+        yield 'staging is production' => ['staging', 'secure'];
+        yield 'prod is production' => ['prod', 'secure'];
+        yield 'empty is production' => ['', 'secure'];
+    }
 
-        $this->assertSame('secure', $this->details()->json('sealcomms.state'));
+    #[DataProvider('environments')]
+    public function test_production_rule_follows_the_app_environment(string $environment, string $state): void
+    {
+        $this->production(['enabled' => 'off'], $environment);
+
+        $this->assertSame($state, $this->details()->json('sealcomms.state'));
     }
 }

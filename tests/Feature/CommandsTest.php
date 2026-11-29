@@ -161,9 +161,24 @@ final class CommandsTest extends TestCase
                 return null;
             }
 
+            public function increment(string $key, int $delta, int $ttlSeconds): int
+            {
+                return $delta;
+            }
+
             public function isShared(): bool
             {
                 return false;
+            }
+
+            public function identity(): string
+            {
+                return 'fake://watch';
+            }
+
+            public function evictionPolicy(): ?string
+            {
+                return 'noeviction';
             }
         };
         $this->reconfigure([]);
