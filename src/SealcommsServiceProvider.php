@@ -117,8 +117,9 @@ final class SealcommsServiceProvider extends ServiceProvider
             if (!is_dir($path)) {
                 @mkdir($path, 0700, true);
             }
+            self::repairIncidentStateDir($path, $app->make('log'));
 
-            return IncidentStateStores::default($path, Config::explicitlyTrue($app['config']->get('sealcomms.incident_state_trust_owner')), $app->make('log'));
+            return IncidentStateStores::default($path, self::trustIncidentStateOwner($app), $app->make('log'));
         });
 
         $this->app->singleton(SealcommsServer::class, function (Container $app): SealcommsServer {
@@ -163,6 +164,9 @@ final class SealcommsServiceProvider extends ServiceProvider
     }
 
     private static bool $emptyFlagWarned = false;
+
+    /** @var array<string, true> directories whose mode was repaired in this process */
+    private static array $repairedDirs = [];
 
     public function boot(): void
     {
@@ -320,11 +324,50 @@ final class SealcommsServiceProvider extends ServiceProvider
     }
 
     /**
-     * @internal resets the once-per-process warning (tests)
+     * @internal resets the once-per-process warnings (tests)
      */
     public static function resetWarnings(): void
     {
         self::$emptyFlagWarned = false;
+        self::$repairedDirs = [];
+    }
+
+    /**
+     * A deployment step like "chmod -R 775 storage" widens the incident state directory, which the
+     * core then refuses. When the directory is a real directory owned by the process user, its mode
+     * is set back to 0700 (logged once per process). Anything else (a symlink, another owner, no
+     * ext-posix to tell the owner) is left untouched, so the core still fails closed.
+     */
+    public static function repairIncidentStateDir(string $path, ?\Psr\Log\LoggerInterface $logger = null): bool
+    {
+        clearstatcache(true, $path);
+        if (!is_dir($path) || is_link($path) || !function_exists('posix_geteuid')) {
+            return false;
+        }
+        $mode = fileperms($path) & 0777;
+        if ($mode === 0700 || fileowner($path) !== posix_geteuid()) {
+            return false;
+        }
+        if (!@chmod($path, 0700)) {
+            return false;
+        }
+        clearstatcache(true, $path);
+        if (!isset(self::$repairedDirs[$path])) {
+            self::$repairedDirs[$path] = true;
+            $logger?->warning(sprintf('sealcomms: incident state directory mode was %04o; reset to 0700', $mode));
+        }
+
+        return true;
+    }
+
+    /**
+     * incident_state_trust_owner is honoured only when ext-posix is missing (the owner cannot be
+     * checked) and the operator opted in; with ext-posix the owner check always applies.
+     */
+    public static function trustIncidentStateOwner(Container $app): bool
+    {
+        return !function_exists('posix_geteuid')
+            && Config::explicitlyTrue($app['config']->get('sealcomms.incident_state_trust_owner'));
     }
 
     /**

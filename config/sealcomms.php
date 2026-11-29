@@ -245,8 +245,9 @@ return [
     | "incident_state_dir" holds the open state of state incidents, shared by every
     | worker of the host and independent of Redis (null = storage/framework/sealcomms/
     | incidents, created with mode 0700). It must belong to the PHP process user with
-    | mode 0700; "incident_state_trust_owner" accepts a directory owned by another user
-    | (e.g. a deploy user) as long as it is private.
+    | mode 0700. A wider mode on a directory owned by the process user (e.g. after
+    | "chmod -R 775 storage") is reset to 0700 and logged once. "incident_state_trust_owner"
+    | is honoured only when ext-posix is missing, so the owner cannot be checked.
     |
     */
 

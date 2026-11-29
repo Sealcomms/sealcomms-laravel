@@ -66,6 +66,10 @@ final class ConfigFactory
         if (!isset($values['incident_state_dir']) && is_string($legacy) && $legacy !== '') {
             $values['incident_state_dir'] = $legacy;
         }
+        // Honoured only without ext-posix (the core cannot check the owner then); see the provider.
+        if (function_exists('posix_geteuid')) {
+            unset($values['incident_state_trust_owner']);
+        }
         $environment = $settings['environment'] ?? null;
         $values['environment'] = is_string($environment) ? $environment : $appEnvironment;
 
