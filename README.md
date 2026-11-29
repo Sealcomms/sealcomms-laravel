@@ -52,10 +52,10 @@ Until the packages are published with signed releases, **pin the core by commit 
 
 ```bash
 composer require "santosalan/sealcomms-laravel:1.0.x-dev#<laravel commit sha>" \
-                 "santosalan/sealcomms-php:1.0.x-dev#d1495fcc3e8d7af6d9b871c67a410ddde2070133"
+                 "santosalan/sealcomms-php:1.0.x-dev#0cea5ea348c1646857e2102e03de31714fe7cb46"
 ```
 
-- `d1495fcc3e8d7af6d9b871c67a410ddde2070133` is the core commit tagged `v1.0.0-beta.5`.
+- `0cea5ea348c1646857e2102e03de31714fe7cb46` is the core commit tagged `v1.0.0-beta.5`.
 - Take the adapter SHA from the `v1.0.0-beta.5` tag of this repository, then verify it: `git ls-remote git@github.com:Sealcomms/sealcomms-laravel.git v1.0.0-beta.5`.
 - Both packages alias `main` to `1.0.x-dev`, and the explicit `1.0.x-dev` constraints allow these development versions, so you do not need to change `minimum-stability`.
 - To update, review the new commits, then replace the SHAs and run `composer update santosalan/sealcomms-php santosalan/sealcomms-laravel`.
