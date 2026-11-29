@@ -18,7 +18,7 @@ final class ClearIncidentsCommand extends Command
 
     public function handle(): int
     {
-        $path = (string) (config('sealcomms.incidents.state_path') ?: $this->laravel->storagePath('framework/sealcomms/incidents'));
+        $path = \Sealcomms\Laravel\SealcommsServiceProvider::incidentStateDir($this->laravel);
         $deleted = 0;
         if (is_dir($path)) {
             foreach (new \DirectoryIterator($path) as $entry) {

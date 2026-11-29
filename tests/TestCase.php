@@ -92,7 +92,8 @@ abstract class TestCase extends Orchestra
             'handshake_routes' => ['/v1/auth/login', '/v1/auth/password-reset'],
             'excluded_routes' => ['/v1/public/**', 'webhooks.*'],
             'temp_dir' => $this->scratch . '/tmp',
-            'incidents' => ['log' => true, 'log_channel' => null, 'state_path' => $this->scratch . '/incidents'],
+            'incidents' => ['log' => true, 'log_channel' => null],
+            'incident_state_dir' => $this->scratch . '/incidents',
         ], $this->sealcomms));
         $app->instance(SealcommsServiceProvider::CLOCK, $this->clock);
     }

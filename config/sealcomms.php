@@ -113,7 +113,7 @@ return [
     'handshake_ttl' => env('SEALCOMMS_HANDSHAKE_TTL'),                         // 120, 30..300
     'handshake_per_minute' => env('SEALCOMMS_HANDSHAKE_PER_MINUTE'),           // 5, >= 1
     'handshake_max_outstanding' => env('SEALCOMMS_HANDSHAKE_MAX_OUTSTANDING'), // 10000, >= 100
-    // Share of the cap per address prefix, e.g. "v4/32=2,v4/24=10,v6/64=2,v6/56=10,v6/48=25" (percent).
+    // Share of the cap per address prefix in percent; null = core defaults "v4/32=2,v4/24=10,v6/64=2,v6/56=10,v6/48=10".
     'handshake_prefix_shares' => env('SEALCOMMS_HANDSHAKE_PREFIX_SHARES'),
     'replay_ttl' => env('SEALCOMMS_REPLAY_TTL'),                               // 240, >= 240
     'segment_mib' => env('SEALCOMMS_SEGMENT_MIB'),                             // 4, 1..16
@@ -237,16 +237,22 @@ return [
     |
     | Every incident is dispatched as Sealcomms\Laravel\Events\IncidentOccurred.
     | The default listener writes it to the log channel below (null = default).
-    | "state_path" holds the open state of state incidents, shared by every worker
-    | of the host and independent of Redis (null = storage/framework/sealcomms/incidents).
+    |
+    | "incident_state_dir" holds the open state of state incidents, shared by every
+    | worker of the host and independent of Redis (null = storage/framework/sealcomms/
+    | incidents, created with mode 0700). It must belong to the PHP process user with
+    | mode 0700; "incident_state_trust_owner" accepts a directory owned by another user
+    | (e.g. a deploy user) as long as it is private.
     |
     */
 
     'incidents' => [
         'log' => true,
         'log_channel' => env('SEALCOMMS_LOG_CHANNEL'),
-        'state_path' => null,
     ],
+
+    'incident_state_dir' => env('SEALCOMMS_INCIDENT_STATE_DIR'),
+    'incident_state_trust_owner' => env('SEALCOMMS_INCIDENT_STATE_TRUST_OWNER'),
 
     /*
     |--------------------------------------------------------------------------

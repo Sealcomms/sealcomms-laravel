@@ -18,6 +18,7 @@ final class ConfigFactory
         'parallel_segments', 'prelogin_reports_per_minute', 'session_reports_per_minute', 'skew_probe_minutes',
         'trusted_proxies', 'endpoints', 'mount_path', 'handshake_routes', 'excluded_routes', 'published_exclusions',
         'response_headers', 'password_fields', 'handshake_server_time', 'host_store_identities',
+        'incident_state_dir', 'incident_state_trust_owner',
     ];
 
     /**
@@ -42,6 +43,10 @@ final class ConfigFactory
             array_map('strval', (array) ($values['host_store_identities'] ?? [])),
             $hostStoreIdentities,
         )));
+        $legacy = $settings['incidents']['state_path'] ?? null;
+        if (!isset($values['incident_state_dir']) && is_string($legacy) && $legacy !== '') {
+            $values['incident_state_dir'] = $legacy;
+        }
         $environment = $settings['environment'] ?? null;
         $values['environment'] = is_string($environment) ? $environment : $appEnvironment;
 

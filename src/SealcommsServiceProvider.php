@@ -18,7 +18,7 @@ use Illuminate\Support\ServiceProvider;
 use Psr\Clock\ClockInterface;
 use Sealcomms\Config\Config;
 use Sealcomms\Http\SealcommsMiddleware as CoreMiddleware;
-use Sealcomms\Incident\FileIncidentStateStore;
+use Sealcomms\Incident\IncidentStateStores;
 use Sealcomms\Incident\IncidentStateStore;
 use Sealcomms\Laravel\Console\CheckCommand;
 use Sealcomms\Laravel\Console\ClearIncidentsCommand;
@@ -106,14 +106,12 @@ final class SealcommsServiceProvider extends ServiceProvider
         });
 
         $this->app->singleton(IncidentStateStore::class, static function (Container $app): IncidentStateStore {
-            $path = $app['config']->get('sealcomms.incidents.state_path');
-
-            $path = is_string($path) && $path !== '' ? $path : $app->storagePath('framework/sealcomms/incidents');
+            $path = self::incidentStateDir($app);
             if (!is_dir($path)) {
                 @mkdir($path, 0700, true);
             }
 
-            return new FileIncidentStateStore($path);
+            return IncidentStateStores::default($path, Config::explicitlyTrue($app['config']->get('sealcomms.incident_state_trust_owner')), $app->make('log'));
         });
 
         $this->app->singleton(SealcommsServer::class, function (Container $app): SealcommsServer {
@@ -204,6 +202,22 @@ final class SealcommsServiceProvider extends ServiceProvider
                 });
             }
         }
+    }
+
+    /**
+     * Explicit incident state directory: incident_state_dir, the deprecated incidents.state_path, or
+     * storage/framework/sealcomms/incidents.
+     */
+    public static function incidentStateDir(Container $app): string
+    {
+        foreach (['sealcomms.incident_state_dir', 'sealcomms.incidents.state_path'] as $key) {
+            $value = $app['config']->get($key);
+            if (is_string($value) && $value !== '') {
+                return $value;
+            }
+        }
+
+        return $app->storagePath('framework/sealcomms/incidents');
     }
 
     /**
