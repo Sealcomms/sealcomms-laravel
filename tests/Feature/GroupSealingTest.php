@@ -82,13 +82,34 @@ final class GroupSealingTest extends TestCase
         $this->assertSame(2, TestRoutes::$actions);
     }
 
-    public function test_unsealed_errors_on_protected_paths_carry_no_debug_details(): void
+    public function test_an_unmatched_protected_path_answers_a_mechanism_error_without_debug_details(): void
     {
         $response = $this->send('GET', '/api/v1/does-not-exist', ['accept' => 'application/json']);
 
-        $response->assertStatus(404);
-        $response->assertExactJson(['message' => 'Not Found']);
+        $response->assertStatus(401);
+        $this->assertSame('missing_key', self::errorCode($response));
+        $this->assertStringNotContainsString('exception', (string) $response->getContent());
         $this->assertStringContainsString('no-store', (string) $response->headers->get('cache-control'));
+    }
+
+    public function test_f3_a_sealed_request_to_an_unmatched_protected_path_gets_a_sealed_404(): void
+    {
+        $login = $this->login();
+        $result = $this->sealed($login['token'], $login['binding'], 'GET', '/api/v1/files/1%2F..%2F2');
+
+        $envelope = $this->open($login['binding'], $result['sealed'], $result['response']);
+        $this->assertSame(404, $envelope['status']);
+        $this->assertSame(['message' => 'Not Found'], $envelope['data']);
+        $this->assertStringNotContainsString('NotFoundHttpException', (string) $result['response']->getContent());
+    }
+
+    public function test_f3_an_unsealed_request_to_an_unmatched_path_with_a_token_is_classifiable(): void
+    {
+        $login = $this->login();
+        $response = $this->send('GET', '/api/v1/nowhere', ['authorization' => 'Bearer ' . $login['token']]);
+
+        $response->assertStatus(400);
+        $this->assertSame('missing_proof', self::errorCode($response));
     }
 
     public function test_errors_outside_the_mount_path_are_left_to_the_application(): void
