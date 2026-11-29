@@ -2,6 +2,8 @@
 
 ## Spec 1.4.1 update (core `v1.0.0-beta.3`, `5b3c7bd`)
 
+- **Sealing answers produced outside the pipeline (F3).** The adapter re-runs the core middleware with a handler that returns the ready answer (a 404 for an unmatched path, a maintenance 503). This works because a request whose action never ran can still be opened once. A core helper `SealcommsMiddleware::sealAnswer(request, response)` that documents this use would avoid the adapter's flag to skip the confirm-step requirement.
+
 No blocker. `IncidentStateStores::default()` and the new `incident_state_dir` / `incident_state_trust_owner` keys fit the adapter directly; the adapter always passes its explicit `storage/framework/sealcomms/incidents` directory.
 
 - A `#<sha>` pin in a library's `require` is ignored by Composer for downstream applications. The adapter pins the core by SHA for its own development and CI, and the README tells applications to repeat the pin in their root `composer.json`.

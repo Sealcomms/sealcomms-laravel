@@ -5,6 +5,9 @@
 1. **N5 pinning for PHP libraries.** Composer applies commit references only in the root package. An adapter cannot enforce the core SHA for its users; it can only document the pin.
    - *Suggest:* word N5 for PHP as "applications pin both packages by SHA".
 2. **R3 scope.** The guard is applied to every request under the mount point. The mount point is the "API prefix" here, and the endpoint routes live under it too.
+3. **Unmatched protected paths (F3).** A request under the mount point that matches no host route has no host status the client can expect.
+   - *Implemented:* the 404 (or maintenance 503) is sealed for a valid sealed request. Otherwise the request gets the mechanism error its carrier deserves.
+   - *Suggest:* a sentence in 5.6/7.1 saying that hosts seal or refuse such answers like any protected route, so clients never see a non-mechanism clear body.
 
 ## Draft 1.4.0
 

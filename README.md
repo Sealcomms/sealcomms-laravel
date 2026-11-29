@@ -185,7 +185,19 @@ The middleware priority list orders them around authentication, whatever their p
   - A session request that comes back with a success status without having been confirmed is refused.
   - A user resolvable through a session cookie (Sanctum's `TransientToken`) is never confirmed, even when the request also carries a bearer token.
 
-Errors produced outside the `sealcomms` middleware cannot be sealed, because no key is known yet. A global `GuardProtectedResponses` middleware handles them on protected paths: under `mount_path` when unrouted, or on sealed routes. Examples are maintenance mode, an unknown path under `/api` and `post_max_size`. The guard replaces their body with a bare `{"message": "<status text>"}` and `no-store`, so `APP_DEBUG` traces, exception messages and file paths never leave in clear.
+**Order inside the group (F2).** After every provider has booted, the adapter puts the middleware that answer on their own right after `sealcomms` in the priority list:
+
+- Sanctum's `EnsureFrontendRequestsAreStateful`, with its CSRF check;
+- `ValidateCsrfToken` / `VerifyCsrfToken`.
+
+This holds even when `statefulApi()` or another package prepended them, so their answers (e.g. a CSRF `419`) are sealed. `sealcomms:check` warns about any other middleware that runs before `sealcomms` on a sealed route, because its answers would not be sealed.
+
+**Errors outside the pipeline (F3).** A global `GuardProtectedResponses` middleware catches errors answered outside the `sealcomms` middleware on protected paths: under `mount_path` when unrouted, or on sealed routes. Examples are a path that matches no route (such as `/api/files/1%2F..%2F2`), maintenance mode and `post_max_size`. The guard puts such an answer through the Sealcomms pipeline with a bare `{"message": "<status text>"}` body:
+
+- a valid sealed request gets it **sealed**, e.g. a sealed `404`;
+- any other request gets the mechanism error (`missing_key`, `missing_proof`, ...).
+
+Either way clients can classify the answer, and `APP_DEBUG` traces, exception messages and file paths never leave in clear.
 
 **Path limits (R3).** The same middleware answers over-long paths with `414 route_too_long`, before Laravel routing reaches exclusions or turns them into a `404`. It is scoped to the **API mount point** (`mount_path`, `/api` by default): every request under that prefix is checked, and paths outside it (web pages, assets) are left to the application. Keep the sealed routes under `mount_path`, so that the guard covers them all.
 
