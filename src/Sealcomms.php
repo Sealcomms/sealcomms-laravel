@@ -24,7 +24,8 @@ final class Sealcomms
     }
 
     /**
-     * Attaches the binding of this handshake-route request to the new session (SPEC 7.7 step 6).
+     * Attaches the binding of this handshake-route request, and the BFF client it came through,
+     * to the new session (SPEC 7.7 step 6).
      * $session is a Sanctum NewAccessToken / token model / token id, or whatever the configured
      * SessionBinding recognizes. Returns false when the request carries no binding (plain state,
      * not a handshake route) so the call is safe in every state.
@@ -36,7 +37,8 @@ final class Sealcomms
         if ($binding === null || $id === null) {
             return false;
         }
-        $this->sessions->attach($id, $binding);
+        $client = $request->attributes->get(Attributes::BFF_CLIENT);
+        $this->sessions->attach($id, $binding, is_string($client) && $client !== '' ? $client : null);
 
         return true;
     }
@@ -72,6 +74,16 @@ final class Sealcomms
     public function isSealed(Request $request): bool
     {
         return $this->opened($request) !== null;
+    }
+
+    /**
+     * Verified BFF client of the request, null for direct access.
+     */
+    public function bffClient(Request $request): ?string
+    {
+        $client = $request->attributes->get(Attributes::BFF_CLIENT);
+
+        return is_string($client) && $client !== '' ? $client : null;
     }
 
     public function sessionId(Request $request): ?string

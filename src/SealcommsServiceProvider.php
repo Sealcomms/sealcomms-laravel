@@ -6,6 +6,7 @@ namespace Sealcomms\Laravel;
 
 use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\RateLimiter as IlluminateRateLimiter;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Encryption\Encrypter;
@@ -17,12 +18,16 @@ use Illuminate\Support\ServiceProvider;
 use Psr\Clock\ClockInterface;
 use Sealcomms\Config\Config;
 use Sealcomms\Http\SealcommsMiddleware as CoreMiddleware;
+use Sealcomms\Incident\FileIncidentStateStore;
+use Sealcomms\Incident\IncidentStateStore;
 use Sealcomms\Laravel\Console\CheckCommand;
 use Sealcomms\Laravel\Console\GenerateKeysCommand;
+use Sealcomms\Laravel\Console\PruneTempCommand;
 use Sealcomms\Laravel\Console\WatchCommand;
 use Sealcomms\Laravel\Contracts\SessionBinding;
 use Sealcomms\Laravel\Events\IncidentOccurred;
 use Sealcomms\Laravel\Http\InputNormalizer;
+use Sealcomms\Laravel\Http\Middleware\ConfirmSealcommsSession;
 use Sealcomms\Laravel\Http\Middleware\SealcommsMiddleware;
 use Sealcomms\Laravel\Http\RequestBridge;
 use Sealcomms\Laravel\Incidents\LaravelEventDispatcher;
@@ -31,10 +36,14 @@ use Sealcomms\Laravel\RateLimit\LaravelRateLimiter;
 use Sealcomms\Laravel\Session\CoreSessionBinding;
 use Sealcomms\Laravel\Session\SanctumSessionBinding;
 use Sealcomms\Laravel\Store\CacheNonceStore;
+use Sealcomms\Laravel\Store\LazyNonceStore;
+use Sealcomms\Laravel\Store\StoreIdentity;
 use Sealcomms\Laravel\Support\ConfigFactory;
+use Sealcomms\Laravel\Support\TempDirectory;
 use Sealcomms\Server\NullInputNormalizer;
 use Sealcomms\Server\SealcommsServer;
 use Sealcomms\Store\NonceStore;
+use Sealcomms\Store\RedisNonceStore;
 use Sealcomms\Time\SystemClock;
 use Throwable;
 
@@ -43,30 +52,35 @@ final class SealcommsServiceProvider extends ServiceProvider
     /** Container key of the PSR-20 clock used by the core (tests bind a frozen clock here). */
     public const CLOCK = 'sealcomms.clock';
 
+    /** Container key of a callable(string $connection): object returning the raw Predis / phpredis client. */
+    public const REDIS_CLIENT = 'sealcomms.redis_client';
+
     private const SHARED_DRIVERS = ['redis', 'database', 'memcached', 'dynamodb'];
+
+    /** Eviction policy reported for cache drivers that are not Redis. */
+    private const DRIVER_EVICTION = ['database' => 'noeviction', 'dynamodb' => 'noeviction', 'file' => 'noeviction', 'array' => 'noeviction', 'memcached' => 'memcached-lru'];
 
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__ . '/../config/sealcomms.php', 'sealcomms');
+        $this->defineRedisConnection();
 
-        $this->app->singleton(Config::class, function (Container $app): Config {
-            $settings = (array) $app['config']->get('sealcomms', []);
+        $this->app->singleton(StoreIdentity::class, static fn (Container $app): StoreIdentity => new StoreIdentity($app['config']));
 
-            return ConfigFactory::make($settings, ConfigFactory::isProduction(
+        $this->app->singleton(Config::class, static function (Container $app): Config {
+            return ConfigFactory::make(
+                (array) $app['config']->get('sealcomms', []),
                 (string) $app['env'],
-                array_values((array) ($settings['production_environments'] ?? ['production'])),
-            ));
+                $app->make(StoreIdentity::class)->hostStores(),
+            );
         });
 
         $this->app->bindIf(self::CLOCK, static fn (): ClockInterface => new SystemClock(), true);
+        $this->app->bindIf(self::REDIS_CLIENT, static fn (Container $app): \Closure => static fn (string $connection): object => $app->make('redis')->connection($connection)->client(), true);
 
-        $this->app->singleton(NonceStore::class, function (Container $app): ?NonceStore {
-            $name = $app->make(Config::class)->nonceStoreName;
+        $this->app->singleton(NonceStore::class, fn (Container $app): ?NonceStore => $this->nonceStore($app, $app->make(Config::class)->nonceStoreName));
 
-            return $this->cacheNonceStore($app, $name);
-        });
-
-        $this->app->singleton(SessionBinding::class, function (Container $app): SessionBinding {
+        $this->app->singleton(SessionBinding::class, static function (Container $app): SessionBinding {
             $class = (string) $app['config']->get('sealcomms.session_binding', SanctumSessionBinding::class);
             if ($class === SanctumSessionBinding::class) {
                 $expiration = $app['config']->get('sanctum.expiration');
@@ -75,19 +89,31 @@ final class SealcommsServiceProvider extends ServiceProvider
                     $app->make(Encrypter::class),
                     (string) $app['config']->get('sealcomms.sanctum.column', 'sealcomms_binding'),
                     is_numeric($expiration) ? (int) $expiration : null,
+                    (string) $app['config']->get('sealcomms.sanctum.bff_client_column', 'sealcomms_bff_client'),
                 );
             }
 
             return $app->make($class);
         });
 
+        $this->app->singleton(TempDirectory::class, static function (Container $app): TempDirectory {
+            $dir = $app['config']->get('sealcomms.temp_dir');
+
+            return new TempDirectory(is_string($dir) && $dir !== '' ? rtrim($dir, '/\\') : $app->storagePath('app/sealcomms-tmp'));
+        });
+
+        $this->app->singleton(IncidentStateStore::class, static function (Container $app): IncidentStateStore {
+            $path = $app['config']->get('sealcomms.incidents.state_path');
+
+            return new FileIncidentStateStore(is_string($path) && $path !== '' ? $path : $app->storagePath('framework/sealcomms/incidents'));
+        });
+
         $this->app->singleton(SealcommsServer::class, function (Container $app): SealcommsServer {
             $config = $app->make(Config::class);
-            $store = $app->make(NonceStore::class);
 
             return new SealcommsServer(
                 $config,
-                $store,
+                $app->make(NonceStore::class),
                 new CoreSessionBinding($app->make(SessionBinding::class)),
                 new LaravelEventDispatcher($app->make(Dispatcher::class)),
                 $app->make(self::CLOCK),
@@ -95,22 +121,22 @@ final class SealcommsServiceProvider extends ServiceProvider
                 new NullInputNormalizer(),
                 null,
                 $app->make('log'),
+                $app->make(IncidentStateStore::class),
             );
         });
 
         $this->app->singleton(RequestBridge::class);
 
-        $this->app->singleton(CoreMiddleware::class, function (Container $app): CoreMiddleware {
+        $this->app->singleton(CoreMiddleware::class, static function (Container $app): CoreMiddleware {
             $bridge = $app->make(RequestBridge::class);
-            $tempDir = $app['config']->get('sealcomms.temp_dir');
 
             return new CoreMiddleware($app->make(SealcommsServer::class), $bridge->factory, $bridge->factory, $bridge->factory, [
                 'route_name_resolver' => static fn ($request): ?string => $request->getAttribute(RequestBridge::ROUTE_NAME),
-                'temp_dir' => is_string($tempDir) && $tempDir !== '' ? $tempDir : null,
+                'temp_dir' => $app->make(TempDirectory::class)->path,
             ]);
         });
 
-        $this->app->singleton(InputNormalizer::class, function (Container $app): InputNormalizer {
+        $this->app->singleton(InputNormalizer::class, static function (Container $app): InputNormalizer {
             $list = $app['config']->get('sealcomms.normalizers');
 
             return new InputNormalizer($app, is_array($list) ? array_values($list) : null);
@@ -132,8 +158,9 @@ final class SealcommsServiceProvider extends ServiceProvider
         /** @var Router $router */
         $router = $this->app->make('router');
         $router->aliasMiddleware('sealcomms', SealcommsMiddleware::class);
+        $router->aliasMiddleware('sealcomms.confirm', ConfirmSealcommsSession::class);
         if (!$router->hasMacro('sealcomms')) {
-            $router->macro('sealcomms', fn () => $this->middleware('sealcomms'));
+            $router->macro('sealcomms', fn () => $this->middleware(['sealcomms', 'sealcomms.confirm']));
         }
         $this->registerPriority();
 
@@ -148,21 +175,49 @@ final class SealcommsServiceProvider extends ServiceProvider
             });
         }
 
-        if ($this->app['config']->get('sealcomms.trusted_proxies_apply_to_laravel', false)) {
+        if ($this->app['config']->get('sealcomms.trusted_proxies_apply_to_laravel', true)) {
             $proxies = array_values(array_filter(array_map('trim', explode(',', (string) $this->app['config']->get('sealcomms.trusted_proxies', '')))));
             if ($proxies !== [] && method_exists(TrustProxies::class, 'at')) {
                 TrustProxies::at($proxies);
             }
         }
 
+        if (method_exists($this->app, 'terminating')) {
+            $this->app->terminating(function (): void {
+                if ($this->app->resolved(TempDirectory::class)) {
+                    $this->app->make(TempDirectory::class)->sweepTracked();
+                }
+            });
+        }
+
         if ($this->app->runningInConsole()) {
-            $this->commands([GenerateKeysCommand::class, CheckCommand::class, WatchCommand::class]);
+            $this->commands([GenerateKeysCommand::class, CheckCommand::class, WatchCommand::class, PruneTempCommand::class]);
+            if ($this->app['config']->get('sealcomms.schedule_prune', true)) {
+                $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
+                    $schedule->command('sealcomms:prune-temp')->hourly()->withoutOverlapping();
+                });
+            }
         }
     }
 
     /**
-     * Runs before authentication (a protected route without a session answers 401 missing_key)
-     * and after the session middleware (custom bindings may read the session).
+     * Defines the dedicated "sealcomms" Redis connection from config('sealcomms.redis') when the
+     * application did not define it in config/database.php.
+     */
+    private function defineRedisConnection(): void
+    {
+        $config = $this->app['config'];
+        $name = (string) $config->get('sealcomms.redis_connection', 'sealcomms');
+        if ($config->get('database.redis.' . $name) !== null) {
+            return;
+        }
+        $settings = array_filter((array) $config->get('sealcomms.redis', []), static fn ($v): bool => $v !== null && $v !== '');
+        $config->set('database.redis.' . $name, $settings + ['host' => '127.0.0.1', 'port' => '6379', 'database' => '3']);
+    }
+
+    /**
+     * Before authentication (a protected route without a session answers 401 missing_key) and after
+     * the session middleware; the confirmation runs right after authentication.
      */
     private function registerPriority(): void
     {
@@ -170,15 +225,27 @@ final class SealcommsServiceProvider extends ServiceProvider
             return;
         }
         $kernel = $this->app->make(Kernel::class);
-        if (method_exists($kernel, 'addToMiddlewarePriorityBefore')) {
+        if (method_exists($kernel, 'addToMiddlewarePriorityBefore') && method_exists($kernel, 'addToMiddlewarePriorityAfter')) {
             $kernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, SealcommsMiddleware::class);
-        } elseif (method_exists($kernel, 'prependToMiddlewarePriority')) {
-            $kernel->prependToMiddlewarePriority(SealcommsMiddleware::class);
+            $kernel->addToMiddlewarePriorityAfter(AuthenticatesRequests::class, ConfirmSealcommsSession::class);
         }
     }
 
-    private function cacheNonceStore(Container $app, string $name): ?NonceStore
+    private function nonceStore(Container $app, string $name): ?NonceStore
     {
+        $identities = $app->make(StoreIdentity::class);
+        if ($name === 'redis') {
+            $connection = (string) $app['config']->get('sealcomms.redis_connection', 'sealcomms');
+            if (!is_array($app['config']->get('database.redis.' . $connection))) {
+                return null;
+            }
+            $identity = $identities->redis($connection);
+
+            return new LazyNonceStore(
+                static fn (): NonceStore => new RedisNonceStore($app->make(self::REDIS_CLIENT)($connection), '', $identity),
+                $identity,
+            );
+        }
         $stores = (array) $app['config']->get('cache.stores', []);
         if (!isset($stores[$name]) || !is_array($stores[$name])) {
             return null;
@@ -188,15 +255,28 @@ final class SealcommsServiceProvider extends ServiceProvider
         } catch (Throwable) {
             return null;
         }
+        $driver = $stores[$name]['driver'] ?? null;
         $override = $app['config']->get('sealcomms.nonce_store_shared');
-        $shared = is_bool($override) ? $override : in_array($stores[$name]['driver'] ?? null, self::SHARED_DRIVERS, true);
+        $shared = is_bool($override) ? $override : in_array($driver, self::SHARED_DRIVERS, true);
+        $policy = $driver === 'redis' ? null : (self::DRIVER_EVICTION[$driver] ?? null);
 
-        return new CacheNonceStore($repository, $shared, 600);
+        return new CacheNonceStore($repository, $shared, (string) $identities->cacheStore($name), $policy);
     }
 
+    /**
+     * Laravel's RateLimiter on "rate_limit_store", or on the nonce store when it is a cache store.
+     * With the dedicated Redis nonce store and no rate_limit_store, null lets the core count on the
+     * nonce store itself (atomic, shared, fails closed like the nonce checks).
+     */
     private function rateLimiter(Container $app, Config $config): ?LaravelRateLimiter
     {
-        $name = $app['config']->get('sealcomms.rate_limit_store') ?: $config->nonceStoreName;
+        $name = $app['config']->get('sealcomms.rate_limit_store');
+        if (!is_string($name) || $name === '') {
+            if ($config->nonceStoreName === 'redis') {
+                return null;
+            }
+            $name = $config->nonceStoreName;
+        }
         if (!isset(((array) $app['config']->get('cache.stores', []))[$name])) {
             return null;
         }

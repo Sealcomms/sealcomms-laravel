@@ -10,14 +10,17 @@ use Sealcomms\Http\SealcommsMiddleware as CoreMiddleware;
 use Sealcomms\Laravel\Http\InputNormalizer;
 use Sealcomms\Laravel\Http\LaravelHandler;
 use Sealcomms\Laravel\Http\RequestBridge;
+use Sealcomms\Laravel\Support\TempDirectory;
 use Sealcomms\Route\PathNormalizer;
 use Sealcomms\Server\SealcommsServer;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Laravel middleware (alias "sealcomms") running the core pipeline of SPEC 7.1:
- * endpoints, carrier selection, opening, route and replay checks, decrypted input with
- * Laravel's input normalization, and sealed responses.
+ * endpoints, carrier selection, opening, route, BFF allowlist and replay checks, decrypted
+ * input with Laravel's input normalization, and sealed responses. It runs after routing and
+ * before the action, so HEAD on a protected route (which Laravel routes to GET actions) is
+ * refused with 405 unsupported_method before the action runs.
  */
 final class SealcommsMiddleware
 {
@@ -26,6 +29,7 @@ final class SealcommsMiddleware
         private readonly CoreMiddleware $core,
         private readonly RequestBridge $bridge,
         private readonly InputNormalizer $normalizer,
+        private readonly TempDirectory $temp,
     ) {
     }
 
@@ -35,7 +39,8 @@ final class SealcommsMiddleware
             return $next($request);
         }
 
-        $handler = new LaravelHandler($request, $next, $this->bridge, $this->normalizer, $this->server->config->passwordFields);
+        $this->temp->ensure();
+        $handler = new LaravelHandler($request, $next, $this->bridge, $this->normalizer, $this->server->config->passwordFields, $this->temp);
         $result = $this->core->process($this->bridge->toPsrRequest($request), $handler);
 
         return $handler->passedThrough($result) ?? $this->bridge->toLaravelResponse($result);

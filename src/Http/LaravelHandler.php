@@ -10,7 +10,10 @@ use Nyholm\Psr7\Response as PsrResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Sealcomms\Error\ErrorCode;
+use Sealcomms\Error\SealcommsException;
 use Sealcomms\Http\Attributes;
+use Sealcomms\Laravel\Support\TempDirectory;
 use Sealcomms\Protocol;
 use Sealcomms\Server\OpenedRequest;
 use Symfony\Component\HttpFoundation\FileBag;
@@ -24,7 +27,10 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class LaravelHandler implements RequestHandlerInterface
 {
-    private const ATTRIBUTES = [Attributes::OPENED, Attributes::BINDING, Attributes::HANDSHAKE_ROUTE, Attributes::SESSION_ID, Attributes::VIA_BFF];
+    /** Request attribute set by ConfirmSealcommsSession when the host session differs. */
+    public const SESSION_NOT_CONFIRMED = 'sealcomms.laravel.session_not_confirmed';
+
+    private const ATTRIBUTES = [Attributes::OPENED, Attributes::BINDING, Attributes::HANDSHAKE_ROUTE, Attributes::SESSION_ID, Attributes::BFF_CLIENT, Attributes::VIA_BFF];
     private const STRIPPED_HEADERS = [Protocol::HEADER_PROOF, Protocol::HEADER_NONCE, Protocol::HEADER_CLIENT, Protocol::HEADER_ROUTE, Protocol::HEADER_ROUTE_SIGNATURE];
 
     private ?Response $original = null;
@@ -39,6 +45,7 @@ final class LaravelHandler implements RequestHandlerInterface
         private readonly RequestBridge $bridge,
         private readonly InputNormalizer $normalizer,
         private readonly array $passwordFields,
+        private readonly ?TempDirectory $temp = null,
     ) {
     }
 
@@ -55,6 +62,9 @@ final class LaravelHandler implements RequestHandlerInterface
 
         $this->apply($request, $opened);
         $response = ($this->next)($this->request);
+        if ($this->request->attributes->get(self::SESSION_NOT_CONFIRMED) === true) {
+            throw SealcommsException::of(ErrorCode::MissingKey, 'host session differs');
+        }
 
         return $this->bridge->toPsrResponse($response);
     }
@@ -92,13 +102,22 @@ final class LaravelHandler implements RequestHandlerInterface
             $this->setContent($this->contents($psr));
         } elseif (array_key_exists('files', $envelope)) {
             $request->request->replace($data);
-            $request->files = new FileBag(RequestBridge::toLaravelFiles($psr->getUploadedFiles()));
+            $files = RequestBridge::toLaravelFiles($psr->getUploadedFiles());
+            array_walk_recursive($files, fn ($file) => $this->temp?->track($file->getPathname()));
+            $request->files = new FileBag($files);
             (fn () => $this->convertedFiles = null)->call($request);
         } elseif (array_key_exists('body', $envelope)) {
             $request->request->replace($data);
+            $uri = $psr->getBody()->getMetadata('uri');
+            if (is_string($uri) && is_file($uri)) {
+                $this->temp?->track($uri);
+            }
             $body = $psr->getBody()->detach();
             $this->setContent(is_resource($body) ? $body : '');
             $request->headers->set('content-length', $psr->getHeaderLine('content-length'));
+            // The original media type (body.type); the body itself is never parsed, the form input is "data".
+            $request->headers->set('content-type', $psr->getHeaderLine('content-type'));
+            $request->setJson(new InputBag($data));
         } elseif ($method !== 'GET' && $method !== 'HEAD') {
             $request->request->replace($data);
         }
