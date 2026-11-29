@@ -121,4 +121,51 @@ final class ThirdReviewTest extends TestCase
             unset($_ENV['SEALCOMMS_ENABLED'], $_SERVER['SEALCOMMS_ENABLED']);
         }
     }
+
+    public function test_a_widened_incident_state_dir_owned_by_the_process_user_is_repaired(): void
+    {
+        if (!function_exists('posix_geteuid')) {
+            $this->markTestSkipped('ext-posix is not loaded');
+        }
+        \Sealcomms\Laravel\SealcommsServiceProvider::resetWarnings();
+        $dir = $this->scratch . '/widened';
+        mkdir($dir, 0700);
+        chmod($dir, 0775);
+        $this->reconfigure(['incident_state_dir' => $dir]);
+        \Illuminate\Support\Facades\Log::shouldReceive('warning')->once()->withArgs(static fn (string $m): bool => str_contains($m, 'was 0775; reset to 0700'));
+
+        $this->app->make(\Sealcomms\Incident\IncidentStateStore::class);
+        clearstatcache();
+        $this->assertSame('0700', substr(sprintf('%o', fileperms($dir)), -4));
+
+        chmod($dir, 0775);
+        $this->app->forgetInstance(\Sealcomms\Incident\IncidentStateStore::class);
+        $this->app->make(\Sealcomms\Incident\IncidentStateStore::class);   // repaired again, logged once per process
+        clearstatcache();
+        $this->assertSame('0700', substr(sprintf('%o', fileperms($dir)), -4));
+    }
+
+    public function test_a_symlinked_incident_state_dir_is_not_repaired_and_fails_closed(): void
+    {
+        if (!function_exists('posix_geteuid')) {
+            $this->markTestSkipped('ext-posix is not loaded');
+        }
+        $target = $this->scratch . '/real';
+        mkdir($target, 0775);
+        chmod($target, 0775);
+        symlink($target, $this->scratch . '/link');
+
+        $this->assertFalse(\Sealcomms\Laravel\SealcommsServiceProvider::repairIncidentStateDir($this->scratch . '/link'));
+        $this->reconfigure(['incident_state_dir' => $this->scratch . '/link']);
+        $this->expectException(\RuntimeException::class);
+        new \Sealcomms\Incident\FileIncidentStateStore($this->scratch . '/link');
+    }
+
+    public function test_trust_owner_is_ignored_while_ext_posix_is_available(): void
+    {
+        $this->reconfigure(['incident_state_trust_owner' => 'true']);
+
+        $this->assertSame(!function_exists('posix_geteuid'), \Sealcomms\Laravel\SealcommsServiceProvider::trustIncidentStateOwner($this->app));
+        $this->assertSame(!function_exists('posix_geteuid'), $this->app->make(\Sealcomms\Config\Config::class)->incidentStateTrustOwner);
+    }
 }

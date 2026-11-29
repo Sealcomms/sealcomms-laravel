@@ -389,7 +389,7 @@ All keys live in `config/sealcomms.php`. The environment variables use the refer
 | `sanctum.column` / `sanctum.bff_client_column` | — | `sealcomms_binding` / `sealcomms_bff_client` | Token row columns. |
 | `incidents.log` / `incidents.log_channel` | `SEALCOMMS_LOG_CHANNEL` | `true` / default | See [Incidents](#incidents). |
 | `incident_state_dir` | `SEALCOMMS_INCIDENT_STATE_DIR` | `storage/framework/sealcomms/incidents` | Private (0700) directory of the incident state. The adapter always passes it explicitly. |
-| `incident_state_trust_owner` | `SEALCOMMS_INCIDENT_STATE_TRUST_OWNER` | `false` | Accept a private directory owned by another user. |
+| `incident_state_trust_owner` | `SEALCOMMS_INCIDENT_STATE_TRUST_OWNER` | `false` | Only without ext-posix: accept a private directory whose owner cannot be checked. |
 | `temp_dir` / `temp_prune_minutes` / `schedule_prune` | — | `storage/app/sealcomms-tmp` / `60` / `true` | Decrypted uploads. |
 | `watch.interval` / `watch.failures` | — | `30` / `2` | `sealcomms:watch`. |
 
@@ -511,7 +511,7 @@ The context never holds keys, tokens, nonces, payloads or decrypted content.
 
 The directory is local to each host, so a fleet of N hosts emits at most N raises and N clears. Dedupe them in your listener if you need fleet-wide aggregation.
 
-The directory must belong to the PHP process user with mode `0700`. The adapter creates it that way, and the core refuses to start otherwise. Test suites that share a host should clear it with `sealcomms:incidents:clear`, or point `incident_state_dir` at a per-run directory. A directory owned by another user, such as a deploy user, is accepted only with `incident_state_trust_owner`.
+The directory must belong to the PHP process user with mode `0700`. The adapter creates it that way. If a deployment step such as `chmod -R 775 storage` widens it, the adapter resets it to `0700` and logs once, but only when it is a real directory owned by the process user. Anything else (a symlink, another owner) is left alone, and the core refuses to start (fail closed). Test suites that share a host should clear it with `sealcomms:incidents:clear`, or point `incident_state_dir` at a per-run directory. `incident_state_trust_owner` is honoured only when ext-posix is missing (the owner cannot be checked) and you opted in; with ext-posix the owner check always applies.
 
 | Type | Severity | Source |
 | --- | --- | --- |
