@@ -10,7 +10,9 @@ use Sealcomms\Store\NonceStoreException;
 use Throwable;
 
 /**
- * Nonce store on a Laravel cache store (SPEC 13.4, NOTES 2.3).
+ * Nonce store on a Laravel cache store (SPEC 13.4, NOTES 2.3), for development and for
+ * deployments without Redis. The default production store is RedisNonceStore on the
+ * dedicated "sealcomms" Redis connection.
  *
  * add() relies on the store's atomic add (Redis SET NX through a script, database insert,
  * memcached add). take() is an atomic claim: the value is read, then only the caller that
@@ -23,6 +25,8 @@ final class CacheNonceStore implements NonceStore
     public function __construct(
         private readonly Repository $cache,
         private readonly bool $shared,
+        private readonly string $identity,
+        private readonly ?string $evictionPolicy = null,
         private readonly int $claimTtl = 600,
     ) {
     }
@@ -65,6 +69,34 @@ final class CacheNonceStore implements NonceStore
         } catch (Throwable $e) {
             throw new NonceStoreException('sealcomms: nonce store unavailable', 0, $e);
         }
+    }
+
+    public function increment(string $key, int $delta, int $ttlSeconds): int
+    {
+        try {
+            $this->cache->add($key, 0, max(1, $ttlSeconds));
+            $value = $this->cache->increment($key, $delta);
+        } catch (Throwable $e) {
+            throw new NonceStoreException('sealcomms: nonce store unavailable', 0, $e);
+        }
+        if (!is_int($value) && !(is_string($value) && preg_match('/^-?\d+$/', $value) === 1)) {
+            throw new NonceStoreException('sealcomms: nonce store increment failed');
+        }
+
+        return (int) $value;
+    }
+
+    public function identity(): string
+    {
+        return $this->identity;
+    }
+
+    /**
+     * Given by the adapter from the cache driver (database rows are never evicted, memcached evicts).
+     */
+    public function evictionPolicy(): ?string
+    {
+        return $this->evictionPolicy;
     }
 
     public function isShared(): bool
