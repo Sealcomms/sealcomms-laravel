@@ -15,7 +15,8 @@ use Symfony\Component\HttpFoundation\Response;
  * Runs after host authentication (alias "sealcomms.confirm", priority after AuthenticatesRequests):
  * the authenticated session must be the one the sealcomms middleware resolved the binding from
  * (SessionBinding::confirm). A mismatch stops the request before the action; the sealcomms
- * middleware answers it with a clear 401 missing_key and an incident.
+ * middleware answers it with a clear 401 missing_key and an incident. A session request that
+ * never reached this step is refused too (fail closed).
  */
 final class ConfirmSealcommsSession
 {
@@ -26,10 +27,13 @@ final class ConfirmSealcommsSession
     public function handle(Request $request, Closure $next): Response
     {
         $sessionId = $request->attributes->get(Attributes::SESSION_ID);
-        if (is_string($sessionId) && !$this->sessions->confirm($request, $sessionId)) {
-            $request->attributes->set(LaravelHandler::SESSION_NOT_CONFIRMED, true);
+        if (is_string($sessionId)) {
+            if (!$this->sessions->confirm($request, $sessionId)) {
+                $request->attributes->set(LaravelHandler::SESSION_NOT_CONFIRMED, true);
 
-            return new Response('', 401);
+                return new Response('', 401);
+            }
+            $request->attributes->set(LaravelHandler::SESSION_CONFIRMED, true);
         }
 
         return $next($request);

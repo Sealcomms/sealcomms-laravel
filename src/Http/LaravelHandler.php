@@ -30,6 +30,9 @@ final class LaravelHandler implements RequestHandlerInterface
     /** Request attribute set by ConfirmSealcommsSession when the host session differs. */
     public const SESSION_NOT_CONFIRMED = 'sealcomms.laravel.session_not_confirmed';
 
+    /** Positive confirmation set by ConfirmSealcommsSession (SPEC 1.4, N4: fail closed without it). */
+    public const SESSION_CONFIRMED = 'sealcomms.laravel.session_confirmed';
+
     private const ATTRIBUTES = [Attributes::OPENED, Attributes::BINDING, Attributes::HANDSHAKE_ROUTE, Attributes::SESSION_ID, Attributes::BFF_CLIENT, Attributes::VIA_BFF];
     private const STRIPPED_HEADERS = [Protocol::HEADER_PROOF, Protocol::HEADER_NONCE, Protocol::HEADER_CLIENT, Protocol::HEADER_ROUTE, Protocol::HEADER_ROUTE_SIGNATURE];
 
@@ -46,6 +49,7 @@ final class LaravelHandler implements RequestHandlerInterface
         private readonly InputNormalizer $normalizer,
         private readonly array $passwordFields,
         private readonly ?TempDirectory $temp = null,
+        private readonly bool $routeHasConfirmStep = true,
     ) {
     }
 
@@ -60,10 +64,19 @@ final class LaravelHandler implements RequestHandlerInterface
             return $this->marker;
         }
 
+        $session = $opened->sessionId !== null;
+        if ($session && !$this->routeHasConfirmStep) {
+            // Fail closed: a session route must run the confirm step after host authentication.
+            throw SealcommsException::of(ErrorCode::MissingKey, 'route without the confirm step');
+        }
         $this->apply($request, $opened);
         $response = ($this->next)($this->request);
-        if ($this->request->attributes->get(self::SESSION_NOT_CONFIRMED) === true) {
-            throw SealcommsException::of(ErrorCode::MissingKey, 'host session differs');
+        // Fail closed: a session request must come back confirmed. A host refusal answered before the
+        // confirm step (CSRF 419, auth 401, ...) is sealed as it is; any other unconfirmed answer is refused.
+        $confirmed = $this->request->attributes->get(self::SESSION_CONFIRMED) === true;
+        if ($this->request->attributes->get(self::SESSION_NOT_CONFIRMED) === true
+            || ($session && !$confirmed && $response->getStatusCode() < 400)) {
+            throw SealcommsException::of(ErrorCode::MissingKey, 'host session not confirmed');
         }
 
         return $this->bridge->toPsrResponse($response);

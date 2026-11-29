@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Laravel\Sanctum\NewAccessToken;
 use Laravel\Sanctum\Sanctum;
+use Laravel\Sanctum\TransientToken;
 use Sealcomms\Encoding\Base64;
 use Sealcomms\Laravel\Contracts\SessionBinding;
 use Sealcomms\Session\ResolvedSession;
@@ -65,15 +66,31 @@ final class SanctumSessionBinding implements SessionBinding
         ]);
     }
 
+    /**
+     * False whenever a user is resolvable through a stateful session (Sanctum's web guards) or the
+     * authenticated user carries a TransientToken, even when a bearer token is also present (N4).
+     */
     public function confirm(Request $request, string $sessionId): bool
     {
-        $user = $request->user();
+        try {
+            foreach ((array) config('sanctum.guard', ['web']) as $guard) {
+                if (auth()->guard($guard)->user() !== null) {
+                    return false;
+                }
+            }
+            $user = $request->user();
+        } catch (\Throwable) {
+            return false;
+        }
         if ($user === null) {
             return true;
         }
         $current = method_exists($user, 'currentAccessToken') ? $user->currentAccessToken() : null;
+        if ($current instanceof TransientToken || !$current instanceof Model) {
+            return false;
+        }
 
-        return $current instanceof Model && (string) $current->getKey() === $sessionId;
+        return (string) $current->getKey() === $sessionId;
     }
 
     public function detach(string $sessionId): void

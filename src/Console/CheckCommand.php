@@ -10,6 +10,8 @@ use Laravel\Sanctum\Sanctum;
 use Sealcomms\Health\HealthCheck;
 use Sealcomms\Health\HealthItem;
 use Sealcomms\Laravel\Contracts\SessionBinding;
+use Sealcomms\Laravel\Http\Middleware\SealcommsMiddleware;
+use Sealcomms\Laravel\Http\SealedRoutes;
 use Sealcomms\Laravel\Session\SanctumSessionBinding;
 use Sealcomms\Server\SealcommsServer;
 use Throwable;
@@ -31,6 +33,9 @@ final class CheckCommand extends Command
             $items[] = $item;
         }
         $items[] = $this->bindingItem($sessions);
+        foreach ($this->confirmItems($server) as $item) {
+            $items[] = $item;
+        }
 
         $this->line('sealcomms state: ' . $report->state->value);
         $failed = false;
@@ -77,6 +82,44 @@ final class CheckCommand extends Command
             };
         } catch (Throwable) {
             $items[] = new HealthItem('nonce_store_eviction', HealthItem::FAIL, 'nonce store unreachable');
+        }
+
+        return $items;
+    }
+
+    /**
+     * Sealed session routes whose middleware stack lacks the confirm step (N4). They are refused at
+     * run time (fail closed); in production the check fails.
+     *
+     * @return list<HealthItem>
+     */
+    private function confirmItems(SealcommsServer $server): array
+    {
+        $config = $server->config;
+        $routes = $this->laravel->make(SealedRoutes::class);
+        $missing = [];
+        $sealed = 0;
+        foreach ($this->laravel->make('router')->getRoutes()->getRoutes() as $route) {
+            if (!$routes->isSealed($route)) {
+                continue;
+            }
+            $path = SealcommsMiddleware::appPath('/' . ltrim($route->uri(), '/'), $config->mountPath);
+            $name = $route->getName();
+            if (in_array($path, $config->endpoints, true) || $config->excludedRoutes->matches($path, $name) || $config->handshakeRoutes->matches($path, $name)) {
+                continue;
+            }
+            $sealed++;
+            if (!$routes->hasConfirmStep($route)) {
+                $missing[] = implode('|', $route->methods()) . ' /' . ltrim($route->uri(), '/');
+            }
+        }
+        if ($missing === []) {
+            return [new HealthItem('confirm_step', HealthItem::OK, $sealed . ' sealed session route(s) run sealcomms.confirm after authentication')];
+        }
+        $status = $config->production ? HealthItem::FAIL : HealthItem::WARN;
+        $items = [new HealthItem('confirm_step', $status, count($missing) . ' sealed route(s) without sealcomms.confirm (refused at run time): add it after authentication')];
+        foreach ($missing as $route) {
+            $items[] = new HealthItem('confirm_step', $status, $route);
         }
 
         return $items;
