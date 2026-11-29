@@ -22,9 +22,25 @@ final class TestRoutes
     public static function register(Router $router): void
     {
         $router->prefix('api')->group(function (Router $router): void {
+            // Routes of the "api" middleware group, which the adapter seals at group level.
+            $router->middleware('api')->group(function (Router $router): void {
+                $router->middleware('auth:sanctum')->post('/v1/grouped/counter', function () {
+                    self::$actions++;
+
+                    return ['actions' => self::$actions];
+                });
+            });
+
+            // A sealed session route that forgot the confirm step (N4: refused, fail closed).
+            $router->middleware(['sealcomms', 'auth:sanctum'])->post('/v1/unconfirmed/counter', function () {
+                self::$actions++;
+
+                return ['actions' => self::$actions];
+            });
+
             $router->sealcomms()->group(function (Router $router): void {
                 $router->get('/v1/public/ping', fn () => ['pong' => true]);
-                $router->get('/v1/public/ip', fn (Request $r) => ['ip' => $r->ip(), 'secure' => $r->isSecure()]);
+                $router->get('/v1/public/ip', fn (Request $r) => ['ip' => $r->ip(), 'secure' => $r->isSecure(), 'host' => $r->getHost()]);
                 $router->post('/v1/hooks/incoming', fn (Request $r) => ['received' => $r->all()])->name('webhooks.incoming');
                 $router->post('/v1/auth/login', function (Request $request) {
                     $user = User::query()->firstOrCreate(['email' => (string) $request->input('email')], [
@@ -110,6 +126,12 @@ final class TestRoutes
                         echo 'streamed ';
                         echo 'content';
                     }, 'stream.txt', ['content-type' => 'text/plain']));
+                    $router->get('/v1/etag/{kind}', fn (string $kind) => response('etag body', 200, [
+                        'content-type' => 'text/plain',
+                        'content-disposition' => 'attachment; filename="e.txt"',
+                        'etag' => $kind === 'strong' ? '"v-42"' : 'W/"weak"',
+                    ]));
+                    $router->get('/v1/storage', fn () => Sealcomms::download('local', 'report.txt', 'report.txt'));
                     $router->get('/v1/sendfile', fn () => response('', 200, ['x-accel-redirect' => '/protected/file']));
                 });
             });

@@ -57,6 +57,8 @@ abstract class TestCase extends Orchestra
 
     protected function tearDown(): void
     {
+        // Incident state lives in a host directory: clear it so no raise leaks into the next test.
+        \Illuminate\Support\Facades\Artisan::call('sealcomms:incidents:clear');
         parent::tearDown();
         self::removeTree($this->scratch);
         Carbon::setTestNow();

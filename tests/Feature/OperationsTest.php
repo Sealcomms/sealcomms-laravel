@@ -62,15 +62,39 @@ final class OperationsTest extends TestCase
         $this->assertSame('0 * * * *', array_values($commands)[0]->expression);
     }
 
-    public function test_trusted_proxies_are_handed_to_laravel(): void
+    public function test_laravel_trust_proxies_stays_off_by_default(): void
     {
         $this->app['config']->set('sealcomms.trusted_proxies', '10.0.0.0/8');
         (new \Sealcomms\Laravel\SealcommsServiceProvider($this->app))->boot();
 
-        $trusted = $this->send('GET', '/api/v1/public/ip', ['x-forwarded-for' => '198.51.100.9', 'x-forwarded-proto' => 'https'], null, ['REMOTE_ADDR' => '10.1.2.3', 'HTTPS' => 'off']);
+        $response = $this->send('GET', '/api/v1/public/ip', ['x-forwarded-for' => '198.51.100.9'], null, ['REMOTE_ADDR' => '10.1.2.3']);
+        $this->assertSame('10.1.2.3', $response->json('ip'));
+    }
+
+    public function test_opt_in_trusts_only_ip_and_scheme_headers(): void
+    {
+        $this->app['config']->set('sealcomms.trusted_proxies', '10.0.0.0/8');
+        $this->app['config']->set('sealcomms.trusted_proxies_apply_to_laravel', true);
+        (new \Sealcomms\Laravel\SealcommsServiceProvider($this->app))->boot();
+
+        $headers = ['x-forwarded-for' => '198.51.100.9', 'x-forwarded-proto' => 'https', 'x-forwarded-host' => 'evil.example'];
+        $trusted = $this->send('GET', '/api/v1/public/ip', $headers, null, ['REMOTE_ADDR' => '10.1.2.3', 'HTTPS' => 'off']);
         $this->assertSame('198.51.100.9', $trusted->json('ip'));
+        $this->assertTrue($trusted->json('secure'));
+        $this->assertSame('app.example.test', $trusted->json('host'));
 
         $direct = $this->send('GET', '/api/v1/public/ip', ['x-forwarded-for' => '198.51.100.9'], null, ['REMOTE_ADDR' => '203.0.113.7']);
         $this->assertSame('203.0.113.7', $direct->json('ip'));
+    }
+
+    public function test_forwarded_host_needs_the_explicit_trust_host_option(): void
+    {
+        $this->app['config']->set('sealcomms.trusted_proxies', '10.0.0.0/8');
+        $this->app['config']->set('sealcomms.trusted_proxies_apply_to_laravel', true);
+        $this->app['config']->set('sealcomms.trusted_proxies_trust_host', true);
+        (new \Sealcomms\Laravel\SealcommsServiceProvider($this->app))->boot();
+
+        $response = $this->send('GET', '/api/v1/public/ip', ['x-forwarded-host' => 'public.example'], null, ['REMOTE_ADDR' => '10.1.2.3']);
+        $this->assertSame('public.example', $response->json('host'));
     }
 }

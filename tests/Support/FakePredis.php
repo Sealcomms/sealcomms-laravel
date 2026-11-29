@@ -20,9 +20,12 @@ final class FakePredis extends Client
     public string $policy = 'noeviction';
     public int $commands = 0;
 
-    public function __construct(private readonly \Closure $now)
+    /**
+     * @param array<string, mixed> $options Predis client options, e.g. ['prefix' => 'app_'] (applied by Predis itself)
+     */
+    public function __construct(private readonly \Closure $now, array $options = [])
     {
-        parent::__construct(['host' => '127.0.0.1', 'port' => 1]);
+        parent::__construct(['host' => '127.0.0.1', 'port' => 1], $options);
     }
 
     public function executeCommand(CommandInterface $command)

@@ -15,9 +15,12 @@ final class FlowTest extends TestCase
     public function test_details_match_the_secure_vector(): void
     {
         $vector = Vectors::case('details.json', 'details_secure');
+        // The published list must be covered by excluded_routes (no BFF client): use the same patterns.
+        $published = $vector['response']['sealcomms']['excluded_routes'];
         $this->reconfigure([
             'signing_next_key' => Vectors::key('signing_next')['secret_key_b64'],
-            'published_exclusions' => $vector['response']['sealcomms']['excluded_routes'],
+            'excluded_routes' => $published,
+            'published_exclusions' => $published,
         ]);
         $response = $this->details();
 
