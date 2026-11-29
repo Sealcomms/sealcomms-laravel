@@ -1,5 +1,11 @@
 # Feedback on `sealcomms-v1` from the Laravel adapter
 
+## Draft 1.4.2
+
+1. **Empty `SEALCOMMS_ENABLED` in test runners.** PHPUnit 11 turns `value="false"` into an empty string, which 4.4 reads as ON. This is safe, but surprising.
+   - *Implemented:* a one-time warning in the testing environment, plus README guidance to use `0`.
+   - *Suggest:* a non-normative note in 4.4.
+
 ## Draft 1.4.1
 
 1. **N5 pinning for PHP libraries.** Composer applies commit references only in the root package. An adapter cannot enforce the core SHA for its users; it can only document the pin.

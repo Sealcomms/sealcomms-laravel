@@ -1,6 +1,6 @@
 # sealcomms-laravel
 
-Laravel adapter of **Sealcomms** (`sealcomms-v1`, spec draft 1.4.1). Sealcomms is an end-to-end sealed transport between a browser, an optional BFF and your Laravel API. Request and response contents are sealed in the browser and opened only by the API, and the other way round. Proxies, the BFF, access logs and browser developer tools see only ciphertext.
+Laravel adapter of **Sealcomms** (`sealcomms-v1`, spec draft 1.4.2). Sealcomms is an end-to-end sealed transport between a browser, an optional BFF and your Laravel API. Request and response contents are sealed in the browser and opened only by the API, and the other way round. Proxies, the BFF, access logs and browser developer tools see only ciphertext.
 
 The protocol is defined in [`sealcomms-spec`](https://github.com/Sealcomms/sealcomms-spec) (`SPEC.md`). The cryptography and the request pipeline live in the framework-agnostic core [`sealcomms-php`](https://github.com/Sealcomms/sealcomms-php). This package wires the core into Laravel:
 
@@ -19,12 +19,14 @@ Requirements:
 - Redis for the nonce store in production, reached through `ext-redis` (phpredis) or `predis/predis`
 - Laravel Sanctum, for the default session binding
 
-## Upgrading to 1.0.0-beta.3
+## Upgrading to 1.0.0-beta.4
 
 - **The `api` middleware group is now sealed by default (R5).** On upgrade, every route of `routes/api.php` goes through `sealcomms` and `sealcomms.confirm`, so plain requests to those routes are refused. Before deploying:
   - list routes that must stay in clear (webhooks, health checks, public endpoints) in `excluded_routes`, and in `published_exclusions` for routes browsers call;
   - or set `middleware_group` to `null` and keep using `Route::sealcomms()` on chosen routes.
 - `incidents.state_path` is replaced by `incident_state_dir` (`SEALCOMMS_INCIDENT_STATE_DIR`). The old key is still read.
+- `mount_path` / `SEALCOMMS_MOUNT_PATH` is replaced by `api_mount` / `SEALCOMMS_API_MOUNT` (default `/api`). The old names are still read.
+- Spec 1.4.2 (§4.7): `excluded_routes`, `handshake_routes` and `published_exclusions` match **relative to `api_mount`** only; a path outside the mount matches no list, and the endpoints are recognised only under the mount. Uncovered `published_exclusions` are now always `misconfigured`, with or without BFF clients. Browser-absolute patterns such as `/api/v1/public/**` must become `/v1/public/**`.
 - The core is pinned by commit SHA (see the install below).
 
 ## 5-minute install
@@ -50,11 +52,11 @@ Until the packages are published with signed releases, **pin the core by commit 
 
 ```bash
 composer require "santosalan/sealcomms-laravel:1.0.x-dev#<laravel commit sha>" \
-                 "santosalan/sealcomms-php:1.0.x-dev#5b3c7bd0a00ac78d2bdf8e58ce926c58a6d1816f"
+                 "santosalan/sealcomms-php:1.0.x-dev#222f96acb2f19f56403e0b867f90d58a3c5a8632"
 ```
 
-- `5b3c7bd0a00ac78d2bdf8e58ce926c58a6d1816f` is the core commit tagged `v1.0.0-beta.3`.
-- Take the adapter SHA from the `v1.0.0-beta.3` tag of this repository, then verify it: `git ls-remote git@github.com:Sealcomms/sealcomms-laravel.git v1.0.0-beta.3`.
+- `222f96acb2f19f56403e0b867f90d58a3c5a8632` is the core commit tagged `v1.0.0-beta.4`.
+- Take the adapter SHA from the `v1.0.0-beta.4` tag of this repository, then verify it: `git ls-remote git@github.com:Sealcomms/sealcomms-laravel.git v1.0.0-beta.4`.
 - Both packages alias `main` to `1.0.x-dev`, and the explicit `1.0.x-dev` constraints allow these development versions, so you do not need to change `minimum-stability`.
 - To update, review the new commits, then replace the SHAs and run `composer update santosalan/sealcomms-php santosalan/sealcomms-laravel`.
 
@@ -192,21 +194,21 @@ The middleware priority list orders them around authentication, whatever their p
 
 This holds even when `statefulApi()` or another package prepended them, so their answers (e.g. a CSRF `419`) are sealed. `sealcomms:check` warns about any other middleware that runs before `sealcomms` on a sealed route, because its answers would not be sealed.
 
-**Errors outside the pipeline (F3).** A global `GuardProtectedResponses` middleware catches errors answered outside the `sealcomms` middleware on protected paths: under `mount_path` when unrouted, or on sealed routes. Examples are a path that matches no route (such as `/api/files/1%2F..%2F2`), maintenance mode and `post_max_size`. The guard puts such an answer through the Sealcomms pipeline with a bare `{"message": "<status text>"}` body:
+**Errors outside the pipeline (F3).** A global `GuardProtectedResponses` middleware catches errors answered outside the `sealcomms` middleware on protected paths: under `api_mount` when unrouted, or on sealed routes. Examples are a path that matches no route (such as `/api/files/1%2F..%2F2`), maintenance mode and `post_max_size`. The guard puts such an answer through the Sealcomms pipeline with a bare `{"message": "<status text>"}` body:
 
 - a valid sealed request gets it **sealed**, e.g. a sealed `404`;
 - any other request gets the mechanism error (`missing_key`, `missing_proof`, ...).
 
 Either way clients can classify the answer, and `APP_DEBUG` traces, exception messages and file paths never leave in clear.
 
-**Path limits (R3).** The same middleware answers over-long paths with `414 route_too_long`, before Laravel routing reaches exclusions or turns them into a `404`. It is scoped to the **API mount point** (`mount_path`, `/api` by default): every request under that prefix is checked, and paths outside it (web pages, assets) are left to the application. Keep the sealed routes under `mount_path`, so that the guard covers them all.
+**Path limits (R3).** The same middleware answers over-long paths with `414 route_too_long`, before Laravel routing reaches exclusions or turns them into a `404`. It is scoped to the **API mount point** (`api_mount`, `/api` by default): every request under that prefix is checked, and paths outside it (web pages, assets) are left to the application. Keep the sealed routes under `api_mount`, so that the guard covers them all.
 
 **Stateful Sanctum.** Sealed APIs should be **non-stateful**: authenticate with the bearer token only, and do not enable `statefulApi()` for the sealed routes. If the SPA domain must stay stateful, either follow Sanctum's CSRF cookie flow (`/sanctum/csrf-cookie`), or have the BFF drop `Origin`, `Referer` and `Cookie` when it forwards sealed requests. With either choice, a cookie-authenticated user is never confirmed on sealed routes.
 
 Declare the routes that consume a handshake in `config/sealcomms.php`. They are your login route and any other unauthenticated action whose input must be sealed. Use **path patterns**: clients match paths only, and both lists must be identical on the client.
 
 ```php
-'handshake_routes' => ['/v1/auth/login', '/v1/auth/password-reset'],   // relative to mount_path (/api)
+'handshake_routes' => ['/v1/auth/login', '/v1/auth/password-reset'],   // relative to api_mount (/api)
 'excluded_routes'  => ['/v1/webhooks/**'],
 ```
 
@@ -217,7 +219,7 @@ Route patterns follow SPEC 4.6:
 - Paths are limited to 2048 bytes and 64 segments, and route names to 256 bytes.
 - Patterns are validated when the configuration loads: an invalid one makes the state `misconfigured`.
 - Without BFF clients, every `published_exclusions` entry must be covered by `excluded_routes`, otherwise the state is `misconfigured`. With BFF clients, an uncovered entry is only a warning.
-- Write `published_exclusions` relative to `mount_path`, like the other lists and the client's own lists.
+- **All three server lists are relative to `api_mount` (SPEC §4.7):** `excluded_routes`, `handshake_routes` and `published_exclusions`. Write `/public/hook` for `/api/public/hook`. A path outside the mount matches nothing. The client writes its own lists relative to the URL path of its `apiBase`, so with `apiBase: 'https://app.example.com/api'` both sides use the same strings. `bff_routes` is the exception: its `api` side is the full signed API path.
 
 ### 6. Attach the binding at login and detach it at logout
 
@@ -298,7 +300,7 @@ Every request that reaches the `sealcomms` middleware goes through the pipeline 
   - `POST client-incidents`
   - the sealed `POST incidents`
 
-  They live under `mount_path`, so the defaults are `/api/sealcomms/...`. All answers carry `cache-control: no-store`.
+  They live under `api_mount`, so the defaults are `/api/sealcomms/...`, and are recognised only there. All answers carry `cache-control: no-store`.
 - **Pass-through.** Excluded routes are passed through untouched, and so is everything while the server is in the plain (disabled) state.
 - **Protected routes**, in order:
   1. Resolve the binding: the handshake on a handshake route, the session otherwise.
@@ -374,11 +376,11 @@ All keys live in `config/sealcomms.php`. The environment variables use the refer
 | `trusted_proxies_apply_to_laravel` | — | `false` | Hand the list to Laravel's `TrustProxies`, trusting `X-Forwarded-For` and `X-Forwarded-Proto` only. |
 | `trusted_proxies_trust_host` | — | `false` | Also trust `X-Forwarded-Host`/`Port`. Use it only together with `TrustHosts`. |
 | `middleware_group` | — | `api` | Group the two middleware are added to; `null` = only `Route::sealcomms()`. |
-| `mount_path` | `SEALCOMMS_MOUNT_PATH` | `/api` | API mount point, which is the path of the client's `apiBase`. |
-| `endpoints.*` | — | `/sealcomms/details`, `/handshake`, `/client-incidents`, `/incidents` | Relative to `mount_path`. |
+| `api_mount` | `SEALCOMMS_API_MOUNT` (deprecated: `mount_path`, `SEALCOMMS_MOUNT_PATH`) | `/api` | API mount point, the prefix of the API routes and the path of the client's `apiBase`. Lists match relative to it (§4.7). |
+| `endpoints.*` | — | `/sealcomms/details`, `/handshake`, `/client-incidents`, `/incidents` | Relative to `api_mount`. |
 | `routes.register` / `routes.middleware` | — | `true` / `[]` | Endpoint routes. |
 | `handshake_routes` / `excluded_routes` | — | `[]` | Path patterns (4.6), identical on the client. |
-| `published_exclusions` | — | `[]` | Path patterns clients may send in plain, relative to `mount_path`. They are signed in the details statement and must be covered by `excluded_routes` without BFF clients. |
+| `published_exclusions` | — | `[]` | Path patterns clients may send in plain, relative to `api_mount`. They are signed in the details statement and must always be covered by `excluded_routes`. |
 | `response_headers` | — | `location`, `content-disposition`, `content-language`, `retry-after`, `x-total-count` | Headers sealed into the envelope. `set-cookie` and hop-by-hop headers are refused. |
 | `handshake_server_time` | — | `true` | `server_time` in the sealed login answer. |
 | `password_fields` | — | `password`, `password_confirmation`, `current_password`, `new_password` | Never normalized. |
@@ -401,7 +403,7 @@ The config file works with `php artisan config:cache`. Run `config:clear` after 
 
 ## Reverse proxy and trusted proxies
 
-- **List both hops.** Put the front proxy **and** the BFF in `SEALCOMMS_TRUSTED_PROXIES`. Sealcomms reads `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For` only when the immediate peer is in that list. It uses them for:
+- **List every hop that acts for a user.** Put the front proxy, the BFF **and any SSR server** (e.g. the Nuxt server rendering pages and calling the API for the user) in `SEALCOMMS_TRUSTED_PROXIES` (SPEC §8.10, §10). Those servers must forward the user's address in `X-Forwarded-For`; otherwise every user behind them shares one rate key. Sealcomms reads `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For` only when the immediate peer is in that list. It uses them for:
   - the audience (13.3);
   - the client IP, found by walking `X-Forwarded-For` from the right;
   - the rate key, with IPv6 keyed by its /64.
@@ -579,6 +581,16 @@ Follow SPEC 13.6:
 3. Remove the previous key later.
 
 Sessions survive the rotation. Rotating the transport key ends every session.
+
+## Testing your application
+
+PHPUnit 11 turns `<env name="SEALCOMMS_ENABLED" value="false"/>` into an **empty string**, and an empty value keeps encryption **ON** (SPEC 4.4). Use `0` or `off`:
+
+```xml
+<env name="SEALCOMMS_ENABLED" value="0"/>
+```
+
+In the `testing` environment the adapter logs a one-time warning when the variable is set but empty. Point `incident_state_dir` at a per-run directory, or run `php artisan sealcomms:incidents:clear` between runs.
 
 ## Development
 
