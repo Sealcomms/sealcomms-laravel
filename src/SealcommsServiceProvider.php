@@ -60,6 +60,13 @@ final class SealcommsServiceProvider extends ServiceProvider
 
     private const SHARED_DRIVERS = ['redis', 'database', 'memcached', 'dynamodb'];
 
+    /** Middleware ordered after sealcomms by priority, so their own answers are sealed. */
+    public const INNER_MIDDLEWARE = [
+        'Laravel\\Sanctum\\Http\\Middleware\\EnsureFrontendRequestsAreStateful',
+        'Illuminate\\Foundation\\Http\\Middleware\\ValidateCsrfToken',
+        'Illuminate\\Foundation\\Http\\Middleware\\VerifyCsrfToken',
+    ];
+
     /** Eviction policy reported for cache drivers that are not Redis. */
     private const DRIVER_EVICTION = ['database' => 'noeviction', 'dynamodb' => 'noeviction', 'file' => 'noeviction', 'array' => 'noeviction', 'memcached' => 'memcached-lru'];
 
@@ -274,6 +281,12 @@ final class SealcommsServiceProvider extends ServiceProvider
             $kernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, SealcommsMiddleware::class);
             $kernel->addToMiddlewarePriorityAfter(AuthenticatesRequests::class, ConfirmSealcommsSession::class);
         }
+        // F2: middleware that answer on their own (Sanctum's stateful frontend with its CSRF check, CSRF
+        // validation) must run inside sealcomms, whatever the app or other packages (Sanctum prepends
+        // itself to the priority list) did. Applied once every provider has booted.
+        $this->app->booted(static function () use ($kernel): void {
+            self::placeInnerMiddleware($kernel);
+        });
         // Group-level registration: responses of the group's own middleware (CSRF 419, throttle 429,
         // validation in earlier middleware) are sealed too. Priority keeps auth after sealcomms and the
         // confirm step after auth.
@@ -283,6 +296,24 @@ final class SealcommsServiceProvider extends ServiceProvider
             $kernel->prependMiddlewareToGroup($group, SealcommsMiddleware::class);
             $kernel->appendMiddlewareToGroup($group, ConfirmSealcommsSession::class);
         }
+    }
+
+    /**
+     * Moves the INNER_MIDDLEWARE right after sealcomms in the priority list.
+     */
+    public static function placeInnerMiddleware(object $kernel): void
+    {
+        if (!method_exists($kernel, 'getMiddlewarePriority') || !method_exists($kernel, 'setMiddlewarePriority')) {
+            return;
+        }
+        $priority = array_values(array_filter($kernel->getMiddlewarePriority(), static fn ($m): bool => !in_array($m, self::INNER_MIDDLEWARE, true)));
+        $at = array_search(SealcommsMiddleware::class, $priority, true);
+        if ($at === false) {
+            return;
+        }
+        $inner = array_values(array_filter(self::INNER_MIDDLEWARE, 'class_exists'));
+        array_splice($priority, $at + 1, 0, $inner);
+        $kernel->setMiddlewarePriority($priority);
     }
 
     private function nonceStore(Container $app, string $name): ?NonceStore

@@ -21,6 +21,15 @@ use Throwable;
  */
 final class CheckCommand extends Command
 {
+    /** Middleware that may run before sealcomms: they only prepare cookies and the session. */
+    private const OUTER_ALLOWED = [
+        'Illuminate\\Foundation\\Http\\Middleware\\HandlePrecognitiveRequests',
+        'Illuminate\\Cookie\\Middleware\\EncryptCookies',
+        'Illuminate\\Cookie\\Middleware\\AddQueuedCookiesToResponse',
+        'Illuminate\\Session\\Middleware\\StartSession',
+        'Illuminate\\View\\Middleware\\ShareErrorsFromSession',
+    ];
+
     protected $signature = 'sealcomms:check {--no-probe : Do not write a probe key to the nonce store}';
 
     protected $description = 'Check the Sealcomms configuration, keys and nonce store';
@@ -98,6 +107,7 @@ final class CheckCommand extends Command
         $config = $server->config;
         $routes = $this->laravel->make(SealedRoutes::class);
         $missing = [];
+        $outer = [];
         $sealed = 0;
         foreach ($this->laravel->make('router')->getRoutes()->getRoutes() as $route) {
             if (!$routes->isSealed($route)) {
@@ -109,15 +119,27 @@ final class CheckCommand extends Command
                 continue;
             }
             $sealed++;
+            $stack = $routes->middleware($route);
+            foreach (array_slice($stack, 0, (int) array_search(SealcommsMiddleware::class, $stack, true)) as $before) {
+                if (!in_array($before, self::OUTER_ALLOWED, true)) {
+                    $outer[$before] = ($outer[$before] ?? 0) + 1;
+                }
+            }
             if (!$routes->hasConfirmStep($route)) {
                 $missing[] = implode('|', $route->methods()) . ' /' . ltrim($route->uri(), '/');
             }
         }
+        $items = [];
+        foreach ($outer as $class => $count) {
+            $items[] = new HealthItem('middleware_order', HealthItem::WARN, $class . ' runs before sealcomms on ' . $count . ' sealed route(s): its answers are not sealed');
+        }
         if ($missing === []) {
-            return [new HealthItem('confirm_step', HealthItem::OK, $sealed . ' sealed session route(s) run sealcomms.confirm after authentication')];
+            $items[] = new HealthItem('confirm_step', HealthItem::OK, $sealed . ' sealed session route(s) run sealcomms.confirm after authentication');
+
+            return $items;
         }
         $status = $config->production ? HealthItem::FAIL : HealthItem::WARN;
-        $items = [new HealthItem('confirm_step', $status, count($missing) . ' sealed route(s) without sealcomms.confirm (refused at run time): add it after authentication')];
+        $items[] = new HealthItem('confirm_step', $status, count($missing) . ' sealed route(s) without sealcomms.confirm (refused at run time): add it after authentication');
         foreach ($missing as $route) {
             $items[] = new HealthItem('confirm_step', $status, $route);
         }
