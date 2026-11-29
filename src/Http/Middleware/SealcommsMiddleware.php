@@ -10,8 +10,10 @@ use Sealcomms\Http\SealcommsMiddleware as CoreMiddleware;
 use Sealcomms\Laravel\Http\InputNormalizer;
 use Sealcomms\Laravel\Http\LaravelHandler;
 use Sealcomms\Laravel\Http\RequestBridge;
+use Sealcomms\Laravel\Http\SealedRoutes;
 use Sealcomms\Laravel\Support\TempDirectory;
 use Sealcomms\Route\PathNormalizer;
+use Sealcomms\Route\RoutePattern;
 use Sealcomms\Server\SealcommsServer;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -30,6 +32,7 @@ final class SealcommsMiddleware
         private readonly RequestBridge $bridge,
         private readonly InputNormalizer $normalizer,
         private readonly TempDirectory $temp,
+        private readonly SealedRoutes $routes,
     ) {
     }
 
@@ -40,7 +43,15 @@ final class SealcommsMiddleware
         }
 
         $this->temp->ensure();
-        $handler = new LaravelHandler($request, $next, $this->bridge, $this->normalizer, $this->server->config->passwordFields, $this->temp);
+        $handler = new LaravelHandler(
+            $request,
+            $next,
+            $this->bridge,
+            $this->normalizer,
+            $this->server->config->passwordFields,
+            $this->temp,
+            $this->routes->hasConfirmStep($request->route()),
+        );
         $result = $this->core->process($this->bridge->toPsrRequest($request), $handler);
 
         return $handler->passedThrough($result) ?? $this->bridge->toLaravelResponse($result);
@@ -56,11 +67,16 @@ final class SealcommsMiddleware
         if (in_array($path, $config->endpoints, true)) {
             return false;
         }
+        $name = $request->route()?->getName();
+        // Over-long paths and names go to the core, which refuses them before any exclusion matching.
+        if (!RoutePattern::withinLimits(PathNormalizer::normalize(self::rawPath($request)), true) || ($name !== null && !RoutePattern::withinLimits($name, false))) {
+            return false;
+        }
 
-        return !$this->server->enabled() || $config->excludedRoutes->matches($path, $request->route()?->getName());
+        return !$this->server->enabled() || $config->excludedRoutes->matches($path, $name);
     }
 
-    private static function rawPath(Request $request): string
+    public static function rawPath(Request $request): string
     {
         $uri = $request->server->get('REQUEST_URI');
         if (is_string($uri) && $uri !== '') {
@@ -76,7 +92,7 @@ final class SealcommsMiddleware
         return $request->getPathInfo();
     }
 
-    private static function appPath(string $rawPath, string $mount): string
+    public static function appPath(string $rawPath, string $mount): string
     {
         $path = PathNormalizer::normalize($rawPath);
         if ($mount !== '' && ($path === $mount || str_starts_with($path, $mount . '/'))) {

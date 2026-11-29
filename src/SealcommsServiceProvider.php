@@ -21,6 +21,7 @@ use Sealcomms\Http\SealcommsMiddleware as CoreMiddleware;
 use Sealcomms\Incident\FileIncidentStateStore;
 use Sealcomms\Incident\IncidentStateStore;
 use Sealcomms\Laravel\Console\CheckCommand;
+use Sealcomms\Laravel\Console\ClearIncidentsCommand;
 use Sealcomms\Laravel\Console\GenerateKeysCommand;
 use Sealcomms\Laravel\Console\PruneTempCommand;
 use Sealcomms\Laravel\Console\WatchCommand;
@@ -28,7 +29,9 @@ use Sealcomms\Laravel\Contracts\SessionBinding;
 use Sealcomms\Laravel\Events\IncidentOccurred;
 use Sealcomms\Laravel\Http\InputNormalizer;
 use Sealcomms\Laravel\Http\Middleware\ConfirmSealcommsSession;
+use Sealcomms\Laravel\Http\Middleware\GuardProtectedResponses;
 use Sealcomms\Laravel\Http\Middleware\SealcommsMiddleware;
+use Sealcomms\Laravel\Http\SealedRoutes;
 use Sealcomms\Laravel\Http\RequestBridge;
 use Sealcomms\Laravel\Incidents\LaravelEventDispatcher;
 use Sealcomms\Laravel\Listeners\LogIncident;
@@ -105,7 +108,12 @@ final class SealcommsServiceProvider extends ServiceProvider
         $this->app->singleton(IncidentStateStore::class, static function (Container $app): IncidentStateStore {
             $path = $app['config']->get('sealcomms.incidents.state_path');
 
-            return new FileIncidentStateStore(is_string($path) && $path !== '' ? $path : $app->storagePath('framework/sealcomms/incidents'));
+            $path = is_string($path) && $path !== '' ? $path : $app->storagePath('framework/sealcomms/incidents');
+            if (!is_dir($path)) {
+                @mkdir($path, 0700, true);
+            }
+
+            return new FileIncidentStateStore($path);
         });
 
         $this->app->singleton(SealcommsServer::class, function (Container $app): SealcommsServer {
@@ -126,6 +134,7 @@ final class SealcommsServiceProvider extends ServiceProvider
         });
 
         $this->app->singleton(RequestBridge::class);
+        $this->app->singleton(SealedRoutes::class, static fn (Container $app): SealedRoutes => new SealedRoutes($app->make('router')));
 
         $this->app->singleton(CoreMiddleware::class, static function (Container $app): CoreMiddleware {
             $bridge = $app->make(RequestBridge::class);
@@ -175,11 +184,8 @@ final class SealcommsServiceProvider extends ServiceProvider
             });
         }
 
-        if ($this->app['config']->get('sealcomms.trusted_proxies_apply_to_laravel', true)) {
-            $proxies = array_values(array_filter(array_map('trim', explode(',', (string) $this->app['config']->get('sealcomms.trusted_proxies', '')))));
-            if ($proxies !== [] && method_exists(TrustProxies::class, 'at')) {
-                TrustProxies::at($proxies);
-            }
+        if ($this->app['config']->get('sealcomms.trusted_proxies_apply_to_laravel', false)) {
+            $this->applyTrustedProxies();
         }
 
         if (method_exists($this->app, 'terminating')) {
@@ -191,12 +197,34 @@ final class SealcommsServiceProvider extends ServiceProvider
         }
 
         if ($this->app->runningInConsole()) {
-            $this->commands([GenerateKeysCommand::class, CheckCommand::class, WatchCommand::class, PruneTempCommand::class]);
+            $this->commands([GenerateKeysCommand::class, CheckCommand::class, WatchCommand::class, PruneTempCommand::class, ClearIncidentsCommand::class]);
             if ($this->app['config']->get('sealcomms.schedule_prune', true)) {
                 $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
                     $schedule->command('sealcomms:prune-temp')->hourly()->withoutOverlapping();
                 });
             }
+        }
+    }
+
+    /**
+     * Hands SEALCOMMS_TRUSTED_PROXIES to Laravel's TrustProxies (N9). Only X-Forwarded-For and
+     * X-Forwarded-Proto are trusted, unless trusted_proxies_trust_host is on, which requires the
+     * host to be restricted with TrustHosts (otherwise a forged X-Forwarded-Host reaches URL generation).
+     */
+    private function applyTrustedProxies(): void
+    {
+        $config = $this->app['config'];
+        $proxies = array_values(array_filter(array_map('trim', explode(',', (string) $config->get('sealcomms.trusted_proxies', '')))));
+        if ($proxies === [] || !method_exists(TrustProxies::class, 'at')) {
+            return;
+        }
+        TrustProxies::at($proxies);
+        if (method_exists(TrustProxies::class, 'withHeaders')) {
+            $headers = \Illuminate\Http\Request::HEADER_X_FORWARDED_FOR | \Illuminate\Http\Request::HEADER_X_FORWARDED_PROTO;
+            if ($config->get('sealcomms.trusted_proxies_trust_host', false)) {
+                $headers |= \Illuminate\Http\Request::HEADER_X_FORWARDED_HOST | \Illuminate\Http\Request::HEADER_X_FORWARDED_PORT;
+            }
+            TrustProxies::withHeaders($headers);
         }
     }
 
@@ -225,9 +253,21 @@ final class SealcommsServiceProvider extends ServiceProvider
             return;
         }
         $kernel = $this->app->make(Kernel::class);
+        if (method_exists($kernel, 'prependMiddleware') && !$kernel->hasMiddleware(GuardProtectedResponses::class)) {
+            $kernel->prependMiddleware(GuardProtectedResponses::class);
+        }
         if (method_exists($kernel, 'addToMiddlewarePriorityBefore') && method_exists($kernel, 'addToMiddlewarePriorityAfter')) {
             $kernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, SealcommsMiddleware::class);
             $kernel->addToMiddlewarePriorityAfter(AuthenticatesRequests::class, ConfirmSealcommsSession::class);
+        }
+        // Group-level registration: responses of the group's own middleware (CSRF 419, throttle 429,
+        // validation in earlier middleware) are sealed too. Priority keeps auth after sealcomms and the
+        // confirm step after auth.
+        $group = $this->app['config']->get('sealcomms.middleware_group', 'api');
+        if (is_string($group) && $group !== '' && method_exists($kernel, 'prependMiddlewareToGroup') && method_exists($kernel, 'getMiddlewareGroups')
+            && array_key_exists($group, $kernel->getMiddlewareGroups())) {
+            $kernel->prependMiddlewareToGroup($group, SealcommsMiddleware::class);
+            $kernel->appendMiddlewareToGroup($group, ConfirmSealcommsSession::class);
         }
     }
 
