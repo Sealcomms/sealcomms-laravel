@@ -14,7 +14,7 @@ final class ConfigFactory
     private const KEYS = [
         'enabled', 'transport_key', 'signing_key', 'signing_next_key', 'signing_previous_public_key',
         'bff_clients', 'bff_routes', 'require_route_signature', 'nonce_store', 'require_shared_store',
-        'handshake_ttl', 'handshake_per_minute', 'handshake_max_outstanding', 'replay_ttl', 'segment_mib',
+        'handshake_ttl', 'handshake_per_minute', 'handshake_max_outstanding', 'handshake_prefix_shares', 'replay_ttl', 'segment_mib',
         'parallel_segments', 'prelogin_reports_per_minute', 'session_reports_per_minute', 'skew_probe_minutes',
         'trusted_proxies', 'endpoints', 'mount_path', 'handshake_routes', 'excluded_routes', 'published_exclusions',
         'response_headers', 'password_fields', 'handshake_server_time', 'host_store_identities',

@@ -113,6 +113,8 @@ return [
     'handshake_ttl' => env('SEALCOMMS_HANDSHAKE_TTL'),                         // 120, 30..300
     'handshake_per_minute' => env('SEALCOMMS_HANDSHAKE_PER_MINUTE'),           // 5, >= 1
     'handshake_max_outstanding' => env('SEALCOMMS_HANDSHAKE_MAX_OUTSTANDING'), // 10000, >= 100
+    // Share of the cap per address prefix, e.g. "v4/32=2,v4/24=10,v6/64=2,v6/56=10,v6/48=25" (percent).
+    'handshake_prefix_shares' => env('SEALCOMMS_HANDSHAKE_PREFIX_SHARES'),
     'replay_ttl' => env('SEALCOMMS_REPLAY_TTL'),                               // 240, >= 240
     'segment_mib' => env('SEALCOMMS_SEGMENT_MIB'),                             // 4, 1..16
     'parallel_segments' => env('SEALCOMMS_PARALLEL_SEGMENTS'),                 // 2, 1..8
@@ -127,13 +129,18 @@ return [
     |
     | Comma-separated IPs/CIDRs of the front proxy and the BFF, allowed to set
     | x-forwarded-* for the audience, the client IP and the rate keys. Empty trusts
-    | nobody. With "apply_to_laravel" the same list is given to Laravel's TrustProxies,
-    | so $request->ip() and the URL scheme agree with Sealcomms.
+    | nobody. Sealcomms applies this list itself, independently of Laravel.
+    |
+    | "trusted_proxies_apply_to_laravel" (off by default) also hands the list to
+    | Laravel's TrustProxies, trusting only X-Forwarded-For and X-Forwarded-Proto.
+    | "trusted_proxies_trust_host" adds X-Forwarded-Host/Port: enable it only together
+    | with Laravel's TrustHosts middleware (and a correct APP_URL), see README.
     |
     */
 
     'trusted_proxies' => env('SEALCOMMS_TRUSTED_PROXIES', ''),
-    'trusted_proxies_apply_to_laravel' => true,
+    'trusted_proxies_apply_to_laravel' => false,
+    'trusted_proxies_trust_host' => false,
 
     /*
     |--------------------------------------------------------------------------
@@ -161,6 +168,10 @@ return [
         'incidents' => '/sealcomms/incidents',
     ],
 
+    // Middleware group the sealcomms and sealcomms.confirm middleware are added to (first and last), so the
+    // group's own responses (CSRF 419, throttle 429, ...) are sealed too. null = only Route::sealcomms().
+    'middleware_group' => 'api',
+
     'routes' => [
         // Register the four endpoint routes.
         'register' => true,
@@ -174,7 +185,8 @@ return [
     // Routes outside the mechanism (e.g. third-party callbacks), e.g. ['/v1/webhooks/**'].
     'excluded_routes' => [],
 
-    // Browser-facing path patterns clients may send in plain; signed in the details statement.
+    // Path patterns clients may send in plain, relative to mount_path like the client's lists; signed in the
+    // details statement. Without BFF clients each one must be covered by excluded_routes (misconfigured otherwise).
     'published_exclusions' => [],
 
     // Host response headers moved into the sealed envelope (set-cookie and hop-by-hop headers are refused).

@@ -48,10 +48,7 @@
             "type": "path",
             "url": "../sealcomms-php",
             "options": {
-                "symlink": true,
-                "versions": {
-                    "santosalan/sealcomms-php": "1.0.x-dev"
-                }
+                "symlink": true
             }
         },
         {
