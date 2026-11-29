@@ -1,27 +1,33 @@
-# Feedback on `sealcomms-v1` (SPEC draft 1.2.0) from the Laravel adapter
+# Feedback on `sealcomms-v1` from the Laravel adapter
 
-1. **Mount point.** 4.1 says endpoint paths are "relative to the API mount point", and route patterns are relative to the client's `apiBase`. No variable names the mount point.
-   - *Implemented:* the adapter adds `SEALCOMMS_MOUNT_PATH` (default `/api`, the prefix of Laravel's `routes/api.php`).
-   - *Suggest:* name the mount point in 4.1, so adapters do not each invent a variable.
+## Draft 1.3.0
 
-2. **Re-normalizing the query (7.6).** Framework normalizers usually clean the query string too. 7.6 speaks of "decrypted input" only.
-   - *Implemented:* re-running the framework normalizer also re-cleans the query. This is harmless because the step is idempotent, and the route binding has already compared the raw query.
-   - *Suggest:* say explicitly that re-normalizing the query is allowed.
+1. **Confirmation when no user is authenticated (NOTES 2.2, M5).** `confirm()` compares the authenticated session with the resolved one. On a protected route without host authentication (no `auth:` middleware), nothing is authenticated.
+   - *Implemented:* the request is confirmed. The binding alone authorizes the exchange, and the action sees no user.
+   - *Suggest:* state whether a protected route must be authenticated by the host. The alternative reading refuses every unauthenticated protected route.
 
-3. **Order of `missing_key` and carrier errors (7.1).** A plain body on a protected route without a session answers `401 missing_key`, not `400 plain_body`, because key resolution comes before carrier selection.
-   - *Implemented:* the order of 7.1.
-   - *Suggest:* add a sentence confirming this order, since the incident type then differs (`missing_key` instead of `plain_request`).
+2. **Identity of non-Redis stores (4.5).** The dedication rule is written for Redis (host, port, database, user).
+   - *Implemented:* the adapter compares the identities of database-backed cache, session and queue stores as connection name plus table. Other drivers are compared by driver and store name.
+   - *Implemented:* the eviction policy is reported as `noeviction` for database, file and array stores, and as an evicting policy for memcached.
+   - *Suggest:* a sentence covering non-Redis stores.
 
-4. **Rate-limit windows (5.2, 5.3, 5.4).** "per 60 s window" does not say whether the window is aligned to the clock or starts at the first hit.
-   - *Implemented:* Laravel's `RateLimiter` starts the window at the first hit.
-   - *Suggest:* allow either explicitly.
+3. **Default index of the dedicated connection.** When the application has not defined the connection, the adapter picks database `3`, which differs from Laravel's `default` (0) and `cache` (1).
+   - *Suggest:* a non-normative note that a dedicated index on a shared server satisfies 13.4 only if the server's eviction policy is `noeviction` for the whole instance, because `maxmemory-policy` is global.
 
-5. **Cookie-session authentication.** 7.7 and NOTES 2.2 describe token sessions. With cookie sessions (Sanctum SPA mode, the `web` guard), the login regenerates the session id after authentication, so the session id seen by `attach` must be the regenerated one.
-   - *Suggest:* add a note that the binding is attached after any session-fixation regeneration, and that it belongs to the server-side session store, not to a cookie.
+4. **Incident state on several hosts (12.2).** A per-host state directory keeps raise and clear once per host, not once per fleet.
+   - *Suggest:* say whether "once" is per process, per host or per deployment.
 
-6. **Lifetime of decrypted uploads (9.3 step 4).** Decrypted uploads are deleted "when the request ends". Hosts that hand uploads to queued jobs must therefore copy them first.
-   - *Suggest:* a non-normative line in 9.3.
+5. **Points still open from 1.2.** Point 1 (mount point) is unchanged. Points 2, 4, 5 and 6 are unchanged as well. Point 7 (etag) is resolved by 1.3.
 
-7. **Download etag for local files (9.5).** "Use the storage object's entity tag" leaves local files served from disk without an `ETag` unclear.
-   - *Implemented:* SHA-256 of the content, the rule for generated content.
-   - *Suggest:* allow an etag derived from stable file metadata (inode, size and mtime) as long as it is identical across segments.
+## Draft 1.2.0
+
+1. **Mount point.** Endpoint paths are relative to the API mount point, but no variable names it.
+   - *Implemented:* `SEALCOMMS_MOUNT_PATH` (default `/api`).
+2. **Re-normalizing the query (7.6).** Re-running the framework normalizer also re-cleans the query string. This is harmless because the step is idempotent and the route binding has already compared the raw query.
+   - *Suggest:* allow it explicitly.
+3. **`missing_key` before carrier errors (7.1).** This is confirmed by the ordering in 1.3.
+4. **Rate-limit windows.** It is not said whether the window is aligned to the clock or starts at the first hit.
+   - *Implemented:* Laravel's `RateLimiter` starts it at the first hit, when `rate_limit_store` is set.
+5. **Cookie sessions.** The binding is attached after the session id is regenerated (see the README example).
+6. **Lifetime of decrypted uploads (9.3).** They are deleted at the end of the request, so hosts must copy them before queueing work on them.
+7. **Etag for local files.** Resolved in 1.3 (14).
