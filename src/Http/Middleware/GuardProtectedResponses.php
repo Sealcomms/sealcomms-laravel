@@ -20,10 +20,11 @@ use Symfony\Component\HttpFoundation\Response;
  * - a path under the API mount point over the limits of SPEC 4.6 is answered by the core with
  *   414 route_too_long before Laravel routing reaches exclusions or turns it into a 404 (R3: the
  *   guard is scoped to the mount point; other paths, e.g. web pages, are left to the application);
- * - on a protected path, an error answered outside the sealcomms middleware (maintenance mode,
- *   post_max_size, a global or earlier group middleware) never goes out with its body: it is
- *   replaced by a bare status message, so debug pages, exception messages and file paths
- *   (APP_DEBUG) cannot leak in clear.
+ * - on a protected path, an error answered outside the sealcomms middleware (no matching route,
+ *   maintenance mode, post_max_size, a global middleware) is put through the sealcomms pipeline
+ *   with a bare status body: a valid sealed request gets it sealed, anything else gets the
+ *   mechanism error (missing_key, missing_proof, ...), so clients can always classify the answer
+ *   (F3) and debug pages, exception messages and file paths (APP_DEBUG) never leave in clear.
  */
 final class GuardProtectedResponses
 {
@@ -41,8 +42,16 @@ final class GuardProtectedResponses
             return app(SealcommsMiddleware::class)->handle($request, $next);
         }
         $response = $next($request);
+        if (!$this->isUnsealedError($request, $response)) {
+            return $response;
+        }
+        $bare = self::bare($response);
+        if ($request->attributes->has(\Sealcomms\Http\Attributes::OPENED)) {
+            // The sealcomms middleware already consumed this request's nonce: never open it twice.
+            return $bare;
+        }
 
-        return $this->isUnsealedError($request, $response) ? self::bare($response) : $response;
+        return app(SealcommsMiddleware::class)->sealAnswer($request, $bare);
     }
 
     private function isUnsealedError(Request $request, Response $response): bool

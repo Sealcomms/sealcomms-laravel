@@ -38,6 +38,20 @@ final class SealcommsMiddleware
 
     public function handle(Request $request, Closure $next): Response
     {
+        return $this->run($request, $next, false);
+    }
+
+    /**
+     * Puts an answer produced outside this middleware (no host action runs) through the pipeline:
+     * sealed for a valid sealed request, a mechanism error otherwise.
+     */
+    public function sealAnswer(Request $request, Response $answer): Response
+    {
+        return $this->run($request, static fn (): Response => $answer, true);
+    }
+
+    private function run(Request $request, Closure $next, bool $noAction): Response
+    {
         if ($this->passesThrough($request)) {
             return $next($request);
         }
@@ -50,7 +64,7 @@ final class SealcommsMiddleware
             $this->normalizer,
             $this->server->config->passwordFields,
             $this->temp,
-            $this->routes->hasConfirmStep($request->route()),
+            $noAction || $this->routes->hasConfirmStep($request->route()),
         );
         $result = $this->core->process($this->bridge->toPsrRequest($request), $handler);
 
