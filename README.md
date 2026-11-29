@@ -1,6 +1,6 @@
 # sealcomms-laravel
 
-Laravel adapter of **Sealcomms** (`sealcomms-v1`, spec draft 1.4.0). Sealcomms is an end-to-end sealed transport between a browser, an optional BFF and your Laravel API. Request and response contents are sealed in the browser and opened only by the API, and the other way round. Proxies, the BFF, access logs and browser developer tools see only ciphertext.
+Laravel adapter of **Sealcomms** (`sealcomms-v1`, spec draft 1.4.1). Sealcomms is an end-to-end sealed transport between a browser, an optional BFF and your Laravel API. Request and response contents are sealed in the browser and opened only by the API, and the other way round. Proxies, the BFF, access logs and browser developer tools see only ciphertext.
 
 The protocol is defined in [`sealcomms-spec`](https://github.com/Sealcomms/sealcomms-spec) (`SPEC.md`). The cryptography and the request pipeline live in the framework-agnostic core [`sealcomms-php`](https://github.com/Sealcomms/sealcomms-php). This package wires the core into Laravel:
 
@@ -18,6 +18,14 @@ Requirements:
 - Laravel 11 or 12
 - Redis for the nonce store in production, reached through `ext-redis` (phpredis) or `predis/predis`
 - Laravel Sanctum, for the default session binding
+
+## Upgrading to 1.0.0-beta.3
+
+- **The `api` middleware group is now sealed by default (R5).** On upgrade, every route of `routes/api.php` goes through `sealcomms` and `sealcomms.confirm`, so plain requests to those routes are refused. Before deploying:
+  - list routes that must stay in clear (webhooks, health checks, public endpoints) in `excluded_routes`, and in `published_exclusions` for routes browsers call;
+  - or set `middleware_group` to `null` and keep using `Route::sealcomms()` on chosen routes.
+- `incidents.state_path` is replaced by `incident_state_dir` (`SEALCOMMS_INCIDENT_STATE_DIR`). The old key is still read.
+- The core is pinned by commit SHA (see the install below).
 
 ## 5-minute install
 
@@ -38,11 +46,19 @@ While the GitHub repositories are private, declare **both** of them as `vcs` rep
 ]
 ```
 
+Until the packages are published with signed releases, **pin the core by commit SHA** in your application's root `composer.json`, never by tag (N5). Tags can be moved; a commit SHA cannot. Composer honours `#<sha>` references only in the root package, so the pin must be in your application:
+
 ```bash
-composer require "santosalan/sealcomms-laravel:^1.0@dev" "santosalan/sealcomms-php:^1.0@dev"
+composer require "santosalan/sealcomms-laravel:1.0.x-dev#<laravel commit sha>" \
+                 "santosalan/sealcomms-php:1.0.x-dev#5b3c7bd0a00ac78d2bdf8e58ce926c58a6d1816f"
 ```
 
-Both packages alias their `main` branch to `1.0.x-dev`. The `@dev` flags allow these two development versions, so you do not need to change `minimum-stability`. To work from local checkouts, use `path` repositories that point at the two directories instead of `vcs`.
+- `5b3c7bd0a00ac78d2bdf8e58ce926c58a6d1816f` is the core commit tagged `v1.0.0-beta.3`.
+- Take the adapter SHA from the `v1.0.0-beta.3` tag of this repository, then verify it: `git ls-remote git@github.com:Sealcomms/sealcomms-laravel.git v1.0.0-beta.3`.
+- Both packages alias `main` to `1.0.x-dev`, and the explicit `1.0.x-dev` constraints allow these development versions, so you do not need to change `minimum-stability`.
+- To update, review the new commits, then replace the SHAs and run `composer update santosalan/sealcomms-php santosalan/sealcomms-laravel`.
+
+To work from local checkouts, use `path` repositories that point at the two directories instead of `vcs`.
 
 If PHP has no `ext-redis`, install Predis and tell Laravel to use it:
 
@@ -169,7 +185,9 @@ The middleware priority list orders them around authentication, whatever their p
   - A session request that comes back with a success status without having been confirmed is refused.
   - A user resolvable through a session cookie (Sanctum's `TransientToken`) is never confirmed, even when the request also carries a bearer token.
 
-Errors produced outside the `sealcomms` middleware cannot be sealed, because no key is known yet. A global `GuardProtectedResponses` middleware handles them on protected paths: under `mount_path` when unrouted, or on sealed routes. Examples are maintenance mode, an unknown path under `/api` and `post_max_size`. The guard replaces their body with a bare `{"message": "<status text>"}` and `no-store`, so `APP_DEBUG` traces, exception messages and file paths never leave in clear. The same middleware answers over-long paths with `414 route_too_long` before Laravel routing could turn them into a `404`.
+Errors produced outside the `sealcomms` middleware cannot be sealed, because no key is known yet. A global `GuardProtectedResponses` middleware handles them on protected paths: under `mount_path` when unrouted, or on sealed routes. Examples are maintenance mode, an unknown path under `/api` and `post_max_size`. The guard replaces their body with a bare `{"message": "<status text>"}` and `no-store`, so `APP_DEBUG` traces, exception messages and file paths never leave in clear.
+
+**Path limits (R3).** The same middleware answers over-long paths with `414 route_too_long`, before Laravel routing reaches exclusions or turns them into a `404`. It is scoped to the **API mount point** (`mount_path`, `/api` by default): every request under that prefix is checked, and paths outside it (web pages, assets) are left to the application. Keep the sealed routes under `mount_path`, so that the guard covers them all.
 
 **Stateful Sanctum.** Sealed APIs should be **non-stateful**: authenticate with the bearer token only, and do not enable `statefulApi()` for the sealed routes. If the SPA domain must stay stateful, either follow Sanctum's CSRF cookie flow (`/sanctum/csrf-cookie`), or have the BFF drop `Origin`, `Referer` and `Cookie` when it forwards sealed requests. With either choice, a cookie-authenticated user is never confirmed on sealed routes.
 
@@ -284,7 +302,9 @@ Every request that reaches the `sealcomms` middleware goes through the pipeline 
 
 What your controllers see:
 
-- `$request->input()`, `$request->all()`, `$request->json()` and `$request->getContent()` hold the decrypted input. A raw sealed body gets its original content type.
+- `$request->input()`, `$request->all()`, `$request->json()` and `$request->getContent()` hold the decrypted input.
+  - Form-encoded bodies and `URLSearchParams` (R1) and JSON bodies are sent by the client as envelope `data`, so they arrive as ordinary request input, nested fields such as `tags[]` included.
+  - Only explicit non-JSON, non-form types, such as `text/plain` or files, travel as raw sealed bodies. `getContent()` returns their bytes, and the request gets their original content type.
 - **Input normalization (SPEC 7.6).** `TrimStrings` and `ConvertEmptyStringsToNull` run again over the decrypted input. These are the ones in your global middleware, or subclasses of them. They run on the real request, so their `except` lists and `skipWhen()` callbacks apply. Fields named in `password_fields` are never altered, at any depth.
 - **Uploads** become ordinary `Illuminate\Http\UploadedFile` instances at their original field names. `validate`, `store()` and `storeAs()` work as usual.
 - **Temporary files.** The decrypted files live in a private directory (`storage/app/sealcomms-tmp`, mode `0700`). They are deleted:
@@ -333,7 +353,7 @@ All keys live in `config/sealcomms.php`. The environment variables use the refer
 | `handshake_ttl` | `SEALCOMMS_HANDSHAKE_TTL` | `120` | 30..300 s |
 | `handshake_per_minute` | `SEALCOMMS_HANDSHAKE_PER_MINUTE` | `5` | >= 1, per client rate key (IPv4, or IPv6 /64) |
 | `handshake_max_outstanding` | `SEALCOMMS_HANDSHAKE_MAX_OUTSTANDING` | `10000` | >= 100; global cap on handshakes issued and not consumed |
-| `handshake_prefix_shares` | `SEALCOMMS_HANDSHAKE_PREFIX_SHARES` | core defaults | Per address prefix share of the cap, e.g. `v4/32=2,v4/24=10,v6/64=2,v6/56=10,v6/48=25` (percent) |
+| `handshake_prefix_shares` | `SEALCOMMS_HANDSHAKE_PREFIX_SHARES` | `v4/32=2,v4/24=10,v6/64=2,v6/56=10,v6/48=10` | Per address prefix share of the cap (percent) |
 | `replay_ttl` | `SEALCOMMS_REPLAY_TTL` | `240` | >= 240 s |
 | `segment_mib` / `parallel_segments` | `SEALCOMMS_SEGMENT_MIB` / `SEALCOMMS_PARALLEL_SEGMENTS` | `4` / `2` | 1..16 / 1..8 |
 | `prelogin_reports_per_minute` / `session_reports_per_minute` | `SEALCOMMS_PRELOGIN_REPORTS_PER_MINUTE` / `SEALCOMMS_SESSION_REPORTS_PER_MINUTE` | `5` / `6` | >= 1 |
@@ -353,7 +373,9 @@ All keys live in `config/sealcomms.php`. The environment variables use the refer
 | `normalizers` | — | `null` (global `TrimStrings` / `ConvertEmptyStringsToNull`) | `[]` turns normalization off. |
 | `session_binding` | — | `SanctumSessionBinding` | Class implementing `Sealcomms\Laravel\Contracts\SessionBinding`. |
 | `sanctum.column` / `sanctum.bff_client_column` | — | `sealcomms_binding` / `sealcomms_bff_client` | Token row columns. |
-| `incidents.log` / `incidents.log_channel` / `incidents.state_path` | `SEALCOMMS_LOG_CHANNEL` | `true` / default / `storage/framework/sealcomms/incidents` | See [Incidents](#incidents). |
+| `incidents.log` / `incidents.log_channel` | `SEALCOMMS_LOG_CHANNEL` | `true` / default | See [Incidents](#incidents). |
+| `incident_state_dir` | `SEALCOMMS_INCIDENT_STATE_DIR` | `storage/framework/sealcomms/incidents` | Private (0700) directory of the incident state. The adapter always passes it explicitly. |
+| `incident_state_trust_owner` | `SEALCOMMS_INCIDENT_STATE_TRUST_OWNER` | `false` | Accept a private directory owned by another user. |
 | `temp_dir` / `temp_prune_minutes` / `schedule_prune` | — | `storage/app/sealcomms-tmp` / `60` / `true` | Decrypted uploads. |
 | `watch.interval` / `watch.failures` | — | `30` / `2` | `sealcomms:watch`. |
 
@@ -467,7 +489,7 @@ Every incident of SPEC 12 is dispatched as one typed event, `Sealcomms\Laravel\E
 
 The context never holds keys, tokens, nonces, payloads or decrypted content.
 
-**State incidents** (`misconfigured`, `replay_store_unavailable`) keep their open state in a directory shared by every worker of the host, `incidents.state_path`. The directory is independent of Redis, so the state survives across PHP-FPM requests:
+**State incidents** (`misconfigured`, `replay_store_unavailable`) keep their open state in a directory shared by every worker of the host, `incident_state_dir`. Each claim is locked per key (`flock`). The directory is independent of Redis, so the state survives across PHP-FPM requests:
 
 - while the incident stays open, a raise is emitted at most once a minute;
 - the first successful request after a raise emits exactly one clear;
@@ -475,7 +497,7 @@ The context never holds keys, tokens, nonces, payloads or decrypted content.
 
 The directory is local to each host, so a fleet of N hosts emits at most N raises and N clears. Dedupe them in your listener if you need fleet-wide aggregation.
 
-The directory must belong to the PHP process user with mode `0700`. The adapter creates it that way, and the core refuses to start otherwise. Test suites that share a host should clear it with `sealcomms:incidents:clear`, or point `incidents.state_path` at a per-run directory.
+The directory must belong to the PHP process user with mode `0700`. The adapter creates it that way, and the core refuses to start otherwise. Test suites that share a host should clear it with `sealcomms:incidents:clear`, or point `incident_state_dir` at a per-run directory. A directory owned by another user, such as a deploy user, is accepted only with `incident_state_trust_owner`.
 
 | Type | Severity | Source |
 | --- | --- | --- |

@@ -1,5 +1,11 @@
 # Feedback on `sealcomms-v1` from the Laravel adapter
 
+## Draft 1.4.1
+
+1. **N5 pinning for PHP libraries.** Composer applies commit references only in the root package. An adapter cannot enforce the core SHA for its users; it can only document the pin.
+   - *Suggest:* word N5 for PHP as "applications pin both packages by SHA".
+2. **R3 scope.** The guard is applied to every request under the mount point. The mount point is the "API prefix" here, and the endpoint routes live under it too.
+
 ## Draft 1.4.0
 
 1. **N4 and host refusals before the confirm step.** "Absence of the confirmed attribute refuses the request" would turn a host refusal produced before the confirm step (CSRF 419, an auth 401, a throttle 429 ordered before it) into `missing_key`. Clients end the session on `missing_key`.

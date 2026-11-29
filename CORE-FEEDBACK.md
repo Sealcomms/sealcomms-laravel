@@ -1,5 +1,11 @@
 # Feedback on `sealcomms-php` from the Laravel adapter
 
+## Spec 1.4.1 update (core `v1.0.0-beta.3`, `5b3c7bd`)
+
+No blocker. `IncidentStateStores::default()` and the new `incident_state_dir` / `incident_state_trust_owner` keys fit the adapter directly; the adapter always passes its explicit `storage/framework/sealcomms/incidents` directory.
+
+- A `#<sha>` pin in a library's `require` is ignored by Composer for downstream applications. The adapter pins the core by SHA for its own development and CI, and the README tells applications to repeat the pin in their root `composer.json`.
+
 ## Spec 1.4 update (core at `8c370d5`)
 
 The 1.3 points 1 (branch alias) and 2 (prefix handling) are resolved by the core. The adapter now requires `^1.0@dev` without any version workaround, and leaves the Redis key prefix to the client, so predis and phpredis 6 share one keyspace. The integration tests run against a real Redis with both clients.
