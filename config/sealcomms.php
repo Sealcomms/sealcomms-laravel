@@ -9,19 +9,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Enabled flag (SPEC 4.4)
+    | Enabled flag and environment (SPEC 4.4)
     |--------------------------------------------------------------------------
     |
     | Absent, empty or any unparseable value keeps encryption ON. Only an explicit
     | false / 0 / off / no turns it off, and only outside production. In production a
     | false value is ignored and raises the "production_disable_attempt" incident.
     |
+    | "environment" null = APP_ENV. Every environment name except exactly "local",
+    | "testing" or "development" is production (an empty name too), whatever
+    | app()->isProduction() says.
+    |
     */
 
     'enabled' => env('SEALCOMMS_ENABLED'),
 
-    // Application environments treated as production (APP_ENV).
-    'production_environments' => ['production'],
+    'environment' => null,
 
     /*
     |--------------------------------------------------------------------------
@@ -36,11 +39,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | BFF clients
+    | BFF clients (SPEC 4.2, 7.3, 7.3.1)
     |--------------------------------------------------------------------------
     |
     | SEALCOMMS_BFF_CLIENTS=web,admin with one SEALCOMMS_BFF_SECRET_<ID> per client
-    | (upper-cased, "-" replaced by "_"). Stored as a list of [id, secret] pairs.
+    | (upper-cased, "-" replaced by "_"); generate with sealcomms:generate-keys --bff=web.
+    |
+    | "bff_routes" lists, per client, the browser route -> API route pairs the BFF may
+    | sign. "api" patterns are full request paths (mount path included). A {name}
+    | placeholder must capture the same segment on both sides. Required for every client
+    | in production (a pair outside the list is 403 route_not_allowed); outside
+    | production a client without an entry may use every route, with a warning.
+    |
+    |   'web' => [
+    |       ['browser' => 'GET /bff/notes', 'api' => 'GET /api/v1/notes'],
+    |       ['browser' => 'PUT /bff/notes/{id}', 'api' => 'PUT /api/v1/notes/{id}'],
+    |   ],
     |
     */
 
@@ -49,23 +63,43 @@ return [
         $bffClients,
     ),
 
+    'bff_routes' => [],
+
     'require_route_signature' => env('SEALCOMMS_REQUIRE_ROUTE_SIGNATURE'),
 
     /*
     |--------------------------------------------------------------------------
-    | Nonce store (SPEC 13.4)
+    | Nonce store (SPEC 4.5, 13.4)
     |--------------------------------------------------------------------------
     |
-    | Name of a store of config/cache.php. It must be shared by every API instance
-    | (Redis with persistence and "noeviction"). Any store error fails closed with
-    | 503 replay_store_unavailable. "nonce_store_shared" overrides the detection
-    | (redis, database, memcached and dynamodb drivers count as shared).
+    | "redis" (default) uses the dedicated Redis connection named below, with atomic
+    | SET NX EX / GET+DEL scripts. Define it in config/database.php (see README); when it
+    | is missing it is created from SEALCOMMS_REDIS_* / REDIS_* with database index 3.
+    | It must not be the connection of the cache, session or queue store, and in
+    | production its maxmemory-policy must be noeviction (both make the state
+    | misconfigured otherwise).
+    |
+    | Any other value is the name of a store of config/cache.php (for development, or
+    | "database" without Redis). "nonce_store_shared" overrides the shared detection
+    | (redis, database, memcached and dynamodb count as shared).
     |
     */
 
     'nonce_store' => env('SEALCOMMS_NONCE_STORE', 'redis'),
+    'redis_connection' => env('SEALCOMMS_REDIS_CONNECTION', 'sealcomms'),
+    'redis' => [
+        'url' => env('SEALCOMMS_REDIS_URL'),
+        'host' => env('SEALCOMMS_REDIS_HOST', env('REDIS_HOST', '127.0.0.1')),
+        'username' => env('SEALCOMMS_REDIS_USERNAME', env('REDIS_USERNAME')),
+        'password' => env('SEALCOMMS_REDIS_PASSWORD', env('REDIS_PASSWORD')),
+        'port' => env('SEALCOMMS_REDIS_PORT', env('REDIS_PORT', '6379')),
+        'database' => env('SEALCOMMS_REDIS_DB', '3'),
+    ],
     'nonce_store_shared' => null,
     'require_shared_store' => env('SEALCOMMS_REQUIRE_SHARED_STORE'),
+
+    // Extra identities the nonce store must differ from; the cache, session and queue stores are added automatically.
+    'host_store_identities' => [],
 
     // Cache store for the handshake and report rate limits; null uses the nonce store.
     'rate_limit_store' => null,
@@ -76,41 +110,45 @@ return [
     |--------------------------------------------------------------------------
     */
 
-    'handshake_ttl' => env('SEALCOMMS_HANDSHAKE_TTL'),
-    'handshake_per_minute' => env('SEALCOMMS_HANDSHAKE_PER_MINUTE'),
-    'replay_ttl' => env('SEALCOMMS_REPLAY_TTL'),
-    'segment_mib' => env('SEALCOMMS_SEGMENT_MIB'),
-    'parallel_segments' => env('SEALCOMMS_PARALLEL_SEGMENTS'),
-    'prelogin_reports_per_minute' => env('SEALCOMMS_PRELOGIN_REPORTS_PER_MINUTE'),
-    'session_reports_per_minute' => env('SEALCOMMS_SESSION_REPORTS_PER_MINUTE'),
-    'skew_probe_minutes' => env('SEALCOMMS_SKEW_PROBE_MINUTES'),
+    'handshake_ttl' => env('SEALCOMMS_HANDSHAKE_TTL'),                         // 120, 30..300
+    'handshake_per_minute' => env('SEALCOMMS_HANDSHAKE_PER_MINUTE'),           // 5, >= 1
+    'handshake_max_outstanding' => env('SEALCOMMS_HANDSHAKE_MAX_OUTSTANDING'), // 10000, >= 100
+    'replay_ttl' => env('SEALCOMMS_REPLAY_TTL'),                               // 240, >= 240
+    'segment_mib' => env('SEALCOMMS_SEGMENT_MIB'),                             // 4, 1..16
+    'parallel_segments' => env('SEALCOMMS_PARALLEL_SEGMENTS'),                 // 2, 1..8
+    'prelogin_reports_per_minute' => env('SEALCOMMS_PRELOGIN_REPORTS_PER_MINUTE'), // 5
+    'session_reports_per_minute' => env('SEALCOMMS_SESSION_REPORTS_PER_MINUTE'),   // 6
+    'skew_probe_minutes' => env('SEALCOMMS_SKEW_PROBE_MINUTES'),               // 10, 0..60
 
     /*
     |--------------------------------------------------------------------------
     | Trusted proxies (SPEC 13.3)
     |--------------------------------------------------------------------------
     |
-    | Comma-separated IPs/CIDRs allowed to set x-forwarded-* for the audience and the
-    | client IP. Empty trusts nobody. Independent of Laravel's TrustProxies; set
-    | "apply_to_laravel" to true to also hand the same list to TrustProxies.
+    | Comma-separated IPs/CIDRs of the front proxy and the BFF, allowed to set
+    | x-forwarded-* for the audience, the client IP and the rate keys. Empty trusts
+    | nobody. With "apply_to_laravel" the same list is given to Laravel's TrustProxies,
+    | so $request->ip() and the URL scheme agree with Sealcomms.
     |
     */
 
     'trusted_proxies' => env('SEALCOMMS_TRUSTED_PROXIES', ''),
-    'trusted_proxies_apply_to_laravel' => false,
+    'trusted_proxies_apply_to_laravel' => true,
 
     /*
     |--------------------------------------------------------------------------
-    | Paths and routes
+    | Paths and routes (SPEC 4.1, 4.6)
     |--------------------------------------------------------------------------
     |
     | "mount_path" is the API mount point: it is removed from request paths before
-    | endpoints and route patterns are matched (the client's apiBase path). Endpoint
-    | routes are registered at mount_path + endpoint.
+    | endpoints and route patterns are matched (the path of the client's apiBase).
+    | Endpoint routes are registered at mount_path + endpoint.
     |
-    | Route patterns use "*" as wildcard. A pattern starting with "/" is a path glob
-    | relative to mount_path; any other pattern matches a route name. Both lists must
-    | be identical on the client.
+    | Route patterns: a pattern starting with "/" matches only request paths (relative
+    | to mount_path); any other pattern matches only Laravel route names. "*" matches one
+    | non-empty segment, "**" zero or more segments, "{name}" one captured segment. An
+    | invalid pattern makes the state misconfigured. Clients match paths only, so use
+    | path patterns in handshake_routes and excluded_routes and copy them to the client.
     |
     */
 
@@ -130,11 +168,17 @@ return [
         'middleware' => [],
     ],
 
-    // Login and other unauthenticated actions whose input must be sealed.
+    // Login and other unauthenticated actions whose input must be sealed, e.g. ['/v1/auth/login'].
     'handshake_routes' => [],
 
-    // Routes outside the mechanism (e.g. third-party callbacks).
+    // Routes outside the mechanism (e.g. third-party callbacks), e.g. ['/v1/webhooks/**'].
     'excluded_routes' => [],
+
+    // Browser-facing path patterns clients may send in plain; signed in the details statement.
+    'published_exclusions' => [],
+
+    // Host response headers moved into the sealed envelope (set-cookie and hop-by-hop headers are refused).
+    'response_headers' => ['location', 'content-disposition', 'content-language', 'retry-after', 'x-total-count'],
 
     // Add "server_time" to the sealed 2xx object answer of a handshake route (login, SPEC 7.7).
     'handshake_server_time' => true,
@@ -161,7 +205,9 @@ return [
     |--------------------------------------------------------------------------
     |
     | Class implementing Sealcomms\Laravel\Contracts\SessionBinding. The default stores
-    | the binding encrypted (APP_KEY) in a column of the Sanctum personal access token.
+    | the binding and the BFF client encrypted (APP_KEY) in columns of the Sanctum
+    | personal access token, and confirms after authentication that the request was
+    | authenticated by that same token.
     |
     */
 
@@ -169,6 +215,7 @@ return [
 
     'sanctum' => [
         'column' => 'sealcomms_binding',
+        'bff_client_column' => 'sealcomms_bff_client',
     ],
 
     /*
@@ -178,16 +225,31 @@ return [
     |
     | Every incident is dispatched as Sealcomms\Laravel\Events\IncidentOccurred.
     | The default listener writes it to the log channel below (null = default).
+    | "state_path" holds the open state of state incidents, shared by every worker
+    | of the host and independent of Redis (null = storage/framework/sealcomms/incidents).
     |
     */
 
     'incidents' => [
         'log' => true,
         'log_channel' => env('SEALCOMMS_LOG_CHANNEL'),
+        'state_path' => null,
     ],
 
-    // Directory for decrypted uploads (deleted when the request ends); null = system temp dir.
+    /*
+    |--------------------------------------------------------------------------
+    | Temporary files
+    |--------------------------------------------------------------------------
+    |
+    | Decrypted uploads go to this directory (mode 0700, null = storage/app/sealcomms-tmp).
+    | They are deleted when the request ends, at shutdown after a crash, and by the
+    | hourly sealcomms:prune-temp schedule (files older than prune_minutes).
+    |
+    */
+
     'temp_dir' => null,
+    'temp_prune_minutes' => 60,
+    'schedule_prune' => true,
 
     // sealcomms:watch defaults.
     'watch' => [
