@@ -1,0 +1,83 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Sealcomms\Laravel\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Sealcomms\Http\SealcommsMiddleware as CoreMiddleware;
+use Sealcomms\Laravel\Http\InputNormalizer;
+use Sealcomms\Laravel\Http\LaravelHandler;
+use Sealcomms\Laravel\Http\RequestBridge;
+use Sealcomms\Route\PathNormalizer;
+use Sealcomms\Server\SealcommsServer;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * Laravel middleware (alias "sealcomms") running the core pipeline of SPEC 7.1:
+ * endpoints, carrier selection, opening, route and replay checks, decrypted input with
+ * Laravel's input normalization, and sealed responses.
+ */
+final class SealcommsMiddleware
+{
+    public function __construct(
+        private readonly SealcommsServer $server,
+        private readonly CoreMiddleware $core,
+        private readonly RequestBridge $bridge,
+        private readonly InputNormalizer $normalizer,
+    ) {
+    }
+
+    public function handle(Request $request, Closure $next): Response
+    {
+        if ($this->passesThrough($request)) {
+            return $next($request);
+        }
+
+        $handler = new LaravelHandler($request, $next, $this->bridge, $this->normalizer, $this->server->config->passwordFields);
+        $result = $this->core->process($this->bridge->toPsrRequest($request), $handler);
+
+        return $handler->passedThrough($result) ?? $this->bridge->toLaravelResponse($result);
+    }
+
+    /**
+     * Fast path for disabled and excluded routes (no PSR-7 conversion); endpoints always go to the core.
+     */
+    private function passesThrough(Request $request): bool
+    {
+        $config = $this->server->config;
+        $path = self::appPath(self::rawPath($request), $config->mountPath);
+        if (in_array($path, $config->endpoints, true)) {
+            return false;
+        }
+
+        return !$this->server->enabled() || $config->excludedRoutes->matches($path, $request->route()?->getName());
+    }
+
+    private static function rawPath(Request $request): string
+    {
+        $uri = $request->server->get('REQUEST_URI');
+        if (is_string($uri) && $uri !== '') {
+            if (str_starts_with($uri, '/')) {
+                return explode('?', $uri, 2)[0];
+            }
+            $path = parse_url($uri, PHP_URL_PATH);
+            if (is_string($path)) {
+                return $path;
+            }
+        }
+
+        return $request->getPathInfo();
+    }
+
+    private static function appPath(string $rawPath, string $mount): string
+    {
+        $path = PathNormalizer::normalize($rawPath);
+        if ($mount !== '' && ($path === $mount || str_starts_with($path, $mount . '/'))) {
+            $path = substr($path, strlen($mount));
+        }
+
+        return $path === '' ? '/' : $path;
+    }
+}
