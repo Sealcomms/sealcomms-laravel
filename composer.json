@@ -28,7 +28,7 @@
         "illuminate/routing": "^11.0 || ^12.0",
         "illuminate/support": "^11.0 || ^12.0",
         "nyholm/psr7": "^1.8",
-        "santosalan/sealcomms-php": "^1.0@dev",
+        "santosalan/sealcomms-php": "1.0.x-dev#5b3c7bd0a00ac78d2bdf8e58ce926c58a6d1816f",
         "symfony/psr-http-message-bridge": "^7.0"
     },
     "require-dev": {
