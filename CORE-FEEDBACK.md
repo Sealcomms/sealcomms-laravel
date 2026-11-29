@@ -1,5 +1,23 @@
 # Feedback on `sealcomms-php` from the Laravel adapter
 
+## Spec 1.4 update (core at `8c370d5`)
+
+The 1.3 points 1 (branch alias) and 2 (prefix handling) are resolved by the core. The adapter now requires `^1.0@dev` without any version workaround, and leaves the Redis key prefix to the client, so predis and phpredis 6 share one keyspace. The integration tests run against a real Redis with both clients.
+
+1. **Confirmation step in non-PSR-15 hosts (N4).** The core expects a positive "confirmed" signal, but `ConfirmSessionMiddleware` is PSR-15. Laravel's route pipeline turns exceptions into responses before the core sees them.
+   - *Workaround:* the adapter does three things:
+     - it checks the resolved route middleware for the confirm step before the action;
+     - its own confirm middleware sets a positive attribute;
+     - it refuses an unconfirmed session answer with a success status.
+   - *Proposal:* the 1.3 `SealcommsServer::refuse()` proposal would let adapters answer directly.
+   - *Proposal:* a documented attribute name for "confirmed", so every adapter uses the same one.
+
+2. **Pre-routing limits.** `RoutePattern::withinLimits()` is public, which is enough: the adapter's global middleware hands over-long paths to the core before routing. The adapter replicates the mount-path handling to decide what is protected before routing.
+   - *Proposal:* a public `SealcommsMiddleware::appPath()`, as already asked.
+
+3. **Coverage check and mount path.** The core compares `published_exclusions` with `excluded_routes` literally. With a mount path, both lists must be written relative to it, which matches the client's lists. This needs no change; the adapter documents it.
+
+
 ## Spec 1.3 update (core 1.0.x-dev at `4d49d42`)
 
 None of these points blocked the adapter. Each one has a workaround in place.

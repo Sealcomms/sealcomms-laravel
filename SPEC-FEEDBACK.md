@@ -1,5 +1,23 @@
 # Feedback on `sealcomms-v1` from the Laravel adapter
 
+## Draft 1.4.0
+
+1. **N4 and host refusals before the confirm step.** "Absence of the confirmed attribute refuses the request" would turn a host refusal produced before the confirm step (CSRF 419, an auth 401, a throttle 429 ordered before it) into `missing_key`. Clients end the session on `missing_key`.
+   - *Implemented:* a session request is refused when:
+     - its route lacks the confirm step (checked before the action);
+     - it was explicitly not confirmed;
+     - it comes back unconfirmed with a success status.
+   - *Implemented:* unconfirmed host errors (>= 400) are sealed as they are. The action cannot have run, because the confirm step precedes it.
+   - *Suggest:* state this reading.
+
+2. **Errors outside the mechanism (5.6).** Maintenance mode, unknown paths and global middleware answer before any key is known, so they cannot be sealed.
+   - *Implemented:* on protected paths their body is replaced by a bare status message with `no-store`.
+   - *Suggest:* a sentence saying that host errors outside the sealed pipeline must not carry content, such as debug output.
+
+3. **`published_exclusions` and the mount path (4.5).** The coverage check compares patterns literally, so both lists must use the same base. The client's lists are relative to its `apiBase`.
+   - *Suggest:* say that `published_exclusions` is relative to the mount point, like `excluded_routes`. The vector server has no mount point.
+
+
 ## Draft 1.3.0
 
 1. **Confirmation when no user is authenticated (NOTES 2.2, M5).** `confirm()` compares the authenticated session with the resolved one. On a protected route without host authentication (no `auth:` middleware), nothing is authenticated.

@@ -1,6 +1,6 @@
 # sealcomms-laravel
 
-Laravel adapter of **Sealcomms** (`sealcomms-v1`, spec draft 1.3.0). Sealcomms is an end-to-end sealed transport between a browser, an optional BFF and your Laravel API. Request and response contents are sealed in the browser and opened only by the API, and the other way round. Proxies, the BFF, access logs and browser developer tools see only ciphertext.
+Laravel adapter of **Sealcomms** (`sealcomms-v1`, spec draft 1.4.0). Sealcomms is an end-to-end sealed transport between a browser, an optional BFF and your Laravel API. Request and response contents are sealed in the browser and opened only by the API, and the other way round. Proxies, the BFF, access logs and browser developer tools see only ciphertext.
 
 The protocol is defined in [`sealcomms-spec`](https://github.com/Sealcomms/sealcomms-spec) (`SPEC.md`). The cryptography and the request pipeline live in the framework-agnostic core [`sealcomms-php`](https://github.com/Sealcomms/sealcomms-php). This package wires the core into Laravel:
 
@@ -29,22 +29,20 @@ Once the packages are published:
 composer require santosalan/sealcomms-laravel
 ```
 
-While the GitHub repositories are private, declare **both** of them as `vcs` repositories in your application's `composer.json`. Then require the `1.0` development line:
+While the GitHub repositories are private, declare **both** of them as `vcs` repositories in your application's `composer.json`:
 
 ```json
 "repositories": [
     { "type": "vcs", "url": "git@github.com:Sealcomms/sealcomms-php.git" },
     { "type": "vcs", "url": "git@github.com:Sealcomms/sealcomms-laravel.git" }
-],
-"minimum-stability": "dev",
-"prefer-stable": true
+]
 ```
 
 ```bash
-composer require "santosalan/sealcomms-laravel:^1.0@dev" "santosalan/sealcomms-php:dev-main as 1.0.x-dev"
+composer require "santosalan/sealcomms-laravel:^1.0@dev" "santosalan/sealcomms-php:^1.0@dev"
 ```
 
-The adapter requires the core as `^1.0@dev` and aliases its own `main` branch to `1.0.x-dev`. The `as 1.0.x-dev` inline alias is only needed until the core repository declares the same branch alias. To work from local checkouts, use `path` repositories that point at the two directories instead of `vcs`.
+Both packages alias their `main` branch to `1.0.x-dev`. The `@dev` flags allow these two development versions, so you do not need to change `minimum-stability`. To work from local checkouts, use `path` repositories that point at the two directories instead of `vcs`.
 
 If PHP has no `ext-redis`, install Predis and tell Laravel to use it:
 
@@ -120,6 +118,14 @@ By default the adapter uses the Redis connection `sealcomms`. If `config/databas
 
 Configure the Redis server with persistence and `maxmemory-policy noeviction`. Evicted nonces would re-open replays.
 
+**Key prefix (N3).** The connection inherits Laravel's `database.redis.options.prefix` (`<app>_database_`), and the client applies it:
+
+- predis and phpredis 6 apply `OPT_PREFIX` to commands and to the keys of `EVAL` scripts, so the adapter adds no prefix of its own;
+- handshakes, nonces and counters therefore live under exactly one prefix, `<app>_database_sealcomms:...`;
+- the integration tests check this with both clients.
+
+Do not set an additional prefix on the `sealcomms` connection.
+
 For development, or without Redis, set `SEALCOMMS_NONCE_STORE` to the name of a `config/cache.php` store:
 
 - `array` or `file` locally, with `SEALCOMMS_REQUIRE_SHARED_STORE=false`;
@@ -127,23 +133,23 @@ For development, or without Redis, set `SEALCOMMS_NONCE_STORE` to the name of a 
 
 ### 5. Protect your routes
 
+By default the adapter seals the whole **`api` middleware group** (`routes/api.php`):
+
+- `sealcomms` becomes the first middleware of the group;
+- `sealcomms.confirm` becomes the last.
+
+As a result, the responses of the group's own middleware are sealed too, for example CSRF `419` with stateful Sanctum, throttle `429` or an early validation error. They do not go out in clear.
+
 ```php
-// routes/api.php
-Route::sealcomms()->group(function () {              // middleware: sealcomms + sealcomms.confirm
-    Route::post('/v1/auth/login', [AuthController::class, 'login']);
-    Route::middleware('auth:sanctum')->group(function () {
-        Route::post('/v1/auth/logout', [AuthController::class, 'logout']);
-        Route::apiResource('/v1/notes', NoteController::class);
-    });
+// routes/api.php: nothing Sealcomms-specific is needed
+Route::post('/v1/auth/login', [AuthController::class, 'login']);
+Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/v1/auth/logout', [AuthController::class, 'logout']);
+    Route::apiResource('/v1/notes', NoteController::class);
 });
 ```
 
-The middleware priority puts each one where it belongs:
-
-- `sealcomms` runs **before** authentication. A protected route without a session answers `401 missing_key`, not the guard's own 401.
-- `sealcomms.confirm` runs **right after** authentication. It checks that the authenticated token is the token the binding was resolved from. Without this check, a victim's Sanctum session cookie combined with an attacker's own token and binding would run the action as the victim (security review M5). A mismatch answers `401 missing_key` before the action runs.
-
-To seal the whole `api` group instead, register both in `bootstrap/app.php`:
+This is the same as declaring the group yourself in `bootstrap/app.php`. If you do that, set `middleware_group` to `null`:
 
 ```php
 ->withMiddleware(function (Middleware $middleware) {
@@ -151,6 +157,21 @@ To seal the whole `api` group instead, register both in `bootstrap/app.php`:
     $middleware->appendToGroup('api', \Sealcomms\Laravel\Http\Middleware\ConfirmSealcommsSession::class);
 })
 ```
+
+For routes outside that group, use `Route::sealcomms()->group(...)`, which adds both middleware.
+
+The middleware priority list orders them around authentication, whatever their position in the group:
+
+- `sealcomms` runs **before** authentication. A protected route without a session answers `401 missing_key`, not the guard's own 401.
+- `sealcomms.confirm` runs **right after** authentication. It checks that the authenticated token is the token the binding was resolved from. A mismatch answers `401 missing_key` before the action runs. Without this check, a victim's session cookie combined with an attacker's own token and binding would run the action as the victim (reviews M5 and N4).
+- The check fails closed in three cases:
+  - A sealed session route whose stack lacks `sealcomms.confirm` is refused before the action. `sealcomms:check` lists such routes and fails in production.
+  - A session request that comes back with a success status without having been confirmed is refused.
+  - A user resolvable through a session cookie (Sanctum's `TransientToken`) is never confirmed, even when the request also carries a bearer token.
+
+Errors produced outside the `sealcomms` middleware cannot be sealed, because no key is known yet. A global `GuardProtectedResponses` middleware handles them on protected paths: under `mount_path` when unrouted, or on sealed routes. Examples are maintenance mode, an unknown path under `/api` and `post_max_size`. The guard replaces their body with a bare `{"message": "<status text>"}` and `no-store`, so `APP_DEBUG` traces, exception messages and file paths never leave in clear. The same middleware answers over-long paths with `414 route_too_long` before Laravel routing could turn them into a `404`.
+
+**Stateful Sanctum.** Sealed APIs should be **non-stateful**: authenticate with the bearer token only, and do not enable `statefulApi()` for the sealed routes. If the SPA domain must stay stateful, either follow Sanctum's CSRF cookie flow (`/sanctum/csrf-cookie`), or have the BFF drop `Origin`, `Referer` and `Cookie` when it forwards sealed requests. With either choice, a cookie-authenticated user is never confirmed on sealed routes.
 
 Declare the routes that consume a handshake in `config/sealcomms.php`. They are your login route and any other unauthenticated action whose input must be sealed. Use **path patterns**: clients match paths only, and both lists must be identical on the client.
 
@@ -162,8 +183,11 @@ Declare the routes that consume a handshake in `config/sealcomms.php`. They are 
 Route patterns follow SPEC 4.6:
 
 - A pattern starting with `/` matches request paths. Any other pattern matches Laravel route names, which only the server knows.
-- `*` matches one non-empty segment, `**` matches zero or more segments, and `{name}` captures one segment.
-- An invalid pattern makes the state `misconfigured`.
+- `*` matches one non-empty segment, `**` (at most once per pattern) matches zero or more segments, and `{name}` captures one segment.
+- Paths are limited to 2048 bytes and 64 segments, and route names to 256 bytes.
+- Patterns are validated when the configuration loads: an invalid one makes the state `misconfigured`.
+- Without BFF clients, every `published_exclusions` entry must be covered by `excluded_routes`, otherwise the state is `misconfigured`. With BFF clients, an uncovered entry is only a warning.
+- Write `published_exclusions` relative to `mount_path`, like the other lists and the client's own lists.
 
 ### 6. Attach the binding at login and detach it at logout
 
@@ -280,6 +304,10 @@ What leaves the middleware:
   - any non-JSON 2xx body.
 
   JSON-typed answers are never downloads.
+- **Download etags** must be stable across segments:
+  - A strong `ETag` header (`"..."`) is used as is. Weak ones (`W/...`) are ignored.
+  - Without one, the core computes a content digest once per request.
+  - `Sealcomms::download($disk, $path, $name)` adds the S3 object ETag when the disk is S3. On other disks it lets the core digest.
 - **Direct web-server file serving** (`X-Accel-Redirect`, `X-Sendfile`) is refused with `500 unsupported_response`.
 
 ## Configuration
@@ -305,17 +333,20 @@ All keys live in `config/sealcomms.php`. The environment variables use the refer
 | `handshake_ttl` | `SEALCOMMS_HANDSHAKE_TTL` | `120` | 30..300 s |
 | `handshake_per_minute` | `SEALCOMMS_HANDSHAKE_PER_MINUTE` | `5` | >= 1, per client rate key (IPv4, or IPv6 /64) |
 | `handshake_max_outstanding` | `SEALCOMMS_HANDSHAKE_MAX_OUTSTANDING` | `10000` | >= 100; global cap on handshakes issued and not consumed |
+| `handshake_prefix_shares` | `SEALCOMMS_HANDSHAKE_PREFIX_SHARES` | core defaults | Per address prefix share of the cap, e.g. `v4/32=2,v4/24=10,v6/64=2,v6/56=10,v6/48=25` (percent) |
 | `replay_ttl` | `SEALCOMMS_REPLAY_TTL` | `240` | >= 240 s |
 | `segment_mib` / `parallel_segments` | `SEALCOMMS_SEGMENT_MIB` / `SEALCOMMS_PARALLEL_SEGMENTS` | `4` / `2` | 1..16 / 1..8 |
 | `prelogin_reports_per_minute` / `session_reports_per_minute` | `SEALCOMMS_PRELOGIN_REPORTS_PER_MINUTE` / `SEALCOMMS_SESSION_REPORTS_PER_MINUTE` | `5` / `6` | >= 1 |
 | `skew_probe_minutes` | `SEALCOMMS_SKEW_PROBE_MINUTES` | `10` | 0..60; 0 and 1 disable the probe |
 | `trusted_proxies` | `SEALCOMMS_TRUSTED_PROXIES` | empty | IPs/CIDRs of the front proxy and the BFF |
-| `trusted_proxies_apply_to_laravel` | — | `true` | Hand the same list to Laravel's `TrustProxies`. |
+| `trusted_proxies_apply_to_laravel` | — | `false` | Hand the list to Laravel's `TrustProxies`, trusting `X-Forwarded-For` and `X-Forwarded-Proto` only. |
+| `trusted_proxies_trust_host` | — | `false` | Also trust `X-Forwarded-Host`/`Port`. Use it only together with `TrustHosts`. |
+| `middleware_group` | — | `api` | Group the two middleware are added to; `null` = only `Route::sealcomms()`. |
 | `mount_path` | `SEALCOMMS_MOUNT_PATH` | `/api` | API mount point, which is the path of the client's `apiBase`. |
 | `endpoints.*` | — | `/sealcomms/details`, `/handshake`, `/client-incidents`, `/incidents` | Relative to `mount_path`. |
 | `routes.register` / `routes.middleware` | — | `true` / `[]` | Endpoint routes. |
 | `handshake_routes` / `excluded_routes` | — | `[]` | Path patterns (4.6), identical on the client. |
-| `published_exclusions` | — | `[]` | Browser-facing path patterns clients may send in plain. They are signed in the details statement. |
+| `published_exclusions` | — | `[]` | Path patterns clients may send in plain, relative to `mount_path`. They are signed in the details statement and must be covered by `excluded_routes` without BFF clients. |
 | `response_headers` | — | `location`, `content-disposition`, `content-language`, `retry-after`, `x-total-count` | Headers sealed into the envelope. `set-cookie` and hop-by-hop headers are refused. |
 | `handshake_server_time` | — | `true` | `server_time` in the sealed login answer. |
 | `password_fields` | — | `password`, `password_confirmation`, `current_password`, `new_password` | Never normalized. |
@@ -336,10 +367,22 @@ The config file works with `php artisan config:cache`. Run `config:clear` after 
 
 ## Reverse proxy and trusted proxies
 
-- **List both hops.** Put the front proxy **and** the BFF in `SEALCOMMS_TRUSTED_PROXIES`.
-  - Sealcomms reads `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For` only when the immediate peer is in that list. It uses them for the audience, the client IP and the rate key. The client IP is found by walking `X-Forwarded-For` from the right; IPv6 is keyed by its /64.
-  - The same list is handed to Laravel's `TrustProxies` (`trusted_proxies_apply_to_laravel`), so `$request->ip()` and the URL scheme agree with Sealcomms.
-  - If you already configure `$middleware->trustProxies(at: ...)`, keep the two lists identical.
+- **List both hops.** Put the front proxy **and** the BFF in `SEALCOMMS_TRUSTED_PROXIES`. Sealcomms reads `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For` only when the immediate peer is in that list. It uses them for:
+  - the audience (13.3);
+  - the client IP, found by walking `X-Forwarded-For` from the right;
+  - the rate key, with IPv6 keyed by its /64.
+
+  Sealcomms applies the list itself, whatever Laravel trusts.
+- **Laravel's `TrustProxies` (N9).** It is off by default. With `trusted_proxies_apply_to_laravel`, the same list is handed to Laravel, but only `X-Forwarded-For` and `X-Forwarded-Proto` are trusted, so `$request->ip()` and the scheme agree with Sealcomms. `X-Forwarded-Host` is not trusted: a forged host would reach URL generation, password-reset links and signed URLs.
+- **Forwarded host.** If you need Laravel to honour `X-Forwarded-Host`, restrict the hosts first, then set `trusted_proxies_trust_host`:
+
+  ```php
+  ->withMiddleware(function (Middleware $middleware) {
+      $middleware->trustHosts(at: ['api.example.com']);   // or subdomains of APP_URL by default
+  })
+  ```
+
+  Set `APP_URL` to the public origin. The audience the API signs is `host[:port]` as the browser sees it (13.3), so `TrustHosts`, `APP_URL` and the forwarded host must all name the same public host.
 - **Route headers and forwarded host.** The proxy must strip `x-sealcomms-client`, `x-sealcomms-route` and `x-sealcomms-route-signature` from browser requests. It must set `Host` and `X-Forwarded-Host` to the public host, including a non-default port, and overwrite `X-Forwarded-For`.
 - **Caching and logging.** Never cache the details or handshake endpoints, and do not log `x-sealcomms-proof` or request bodies.
 - **TLS is still mandatory.**
@@ -432,6 +475,8 @@ The context never holds keys, tokens, nonces, payloads or decrypted content.
 
 The directory is local to each host, so a fleet of N hosts emits at most N raises and N clears. Dedupe them in your listener if you need fleet-wide aggregation.
 
+The directory must belong to the PHP process user with mode `0700`. The adapter creates it that way, and the core refuses to start otherwise. Test suites that share a host should clear it with `sealcomms:incidents:clear`, or point `incidents.state_path` at a per-run directory.
+
 | Type | Severity | Source |
 | --- | --- | --- |
 | `production_disable_attempt` | critical | `SEALCOMMS_ENABLED=false` in production |
@@ -467,6 +512,7 @@ Notification of `replay_store_unavailable` must not depend on the nonce store. I
 | `sealcomms:check [--no-probe]` | Configured check of SPEC 4.5, plus nonce store dedication and `maxmemory-policy`, and the binding columns. It never prints secrets and exits non-zero on failure. |
 | `sealcomms:watch [--interval=30] [--failures=2] [--iterations=0]` | Optional watchdog for the nonce store, which raises and clears `replay_store_unavailable`. While disabled or misconfigured it idles instead of exiting. |
 | `sealcomms:prune-temp [--minutes=60]` | Deletes decrypted uploads that crashed workers left behind. |
+| `sealcomms:incidents:clear` | Clears the incident state of this host. Use it between test runs or after a manual recovery; the next occurrence raises again. |
 
 `sealcomms:prune-temp` is registered hourly on Laravel's scheduler (`schedule_prune`). Make sure the scheduler runs:
 
@@ -507,7 +553,14 @@ composer install     # path repositories ../sealcomms-php and ../sealcomms-spec,
 composer test
 ```
 
-The suite runs on Orchestra Testbench with Sanctum and SQLite in memory, on Laravel 11 and 12. It drives the application like a browser client and checks the endpoints against the `sealcomms-spec` vectors. The Redis store is exercised through an in-memory Predis client.
+The suite runs on Orchestra Testbench with Sanctum and SQLite in memory, on Laravel 11 and 12. It drives the application like a browser client and checks the endpoints against the `sealcomms-spec` vectors.
+
+The Redis store runs in two ways:
+
+- against an in-memory Predis client;
+- against a real Redis, with both phpredis and predis and Laravel's default prefix.
+
+The real-Redis tests read `SEALCOMMS_TEST_REDIS_HOST`/`PORT` (default `127.0.0.1:16380`, database 14) and are skipped when Redis or `ext-redis` is unavailable.
 
 Notes for the core and the spec are in [CORE-FEEDBACK.md](CORE-FEEDBACK.md) and [SPEC-FEEDBACK.md](SPEC-FEEDBACK.md).
 
