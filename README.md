@@ -33,34 +33,20 @@ Requirements:
 
 ### 1. Install the package
 
-Once the packages are published:
-
 ```bash
 composer require santosalan/sealcomms-laravel
 ```
 
-While the GitHub repositories are private, declare **both** of them as `vcs` repositories in your application's `composer.json`:
-
-```json
-"repositories": [
-    { "type": "vcs", "url": "git@github.com:Sealcomms/sealcomms-php.git" },
-    { "type": "vcs", "url": "git@github.com:Sealcomms/sealcomms-laravel.git" }
-]
-```
-
-Until the packages are published with signed releases, **pin the core by commit SHA** in your application's root `composer.json`, never by tag (N5). Tags can be moved; a commit SHA cannot. Composer honours `#<sha>` references only in the root package, so the pin must be in your application:
+The package and its core, `santosalan/sealcomms-php`, are on [Packagist](https://packagist.org/packages/santosalan/sealcomms-laravel). While the releases are betas, allow them in your application's `composer.json`:
 
 ```bash
-composer require "santosalan/sealcomms-laravel:1.0.x-dev#<laravel commit sha>" \
-                 "santosalan/sealcomms-php:1.0.x-dev#0cea5ea348c1646857e2102e03de31714fe7cb46"
+composer require "santosalan/sealcomms-laravel:^1.0@beta" "santosalan/sealcomms-php:^1.0@beta"
 ```
 
-- `0cea5ea348c1646857e2102e03de31714fe7cb46` is the core commit tagged `v1.0.0-beta.5`.
-- Take the adapter SHA from the `v1.0.0-beta.5` tag of this repository, then verify it: `git ls-remote git@github.com:Sealcomms/sealcomms-laravel.git v1.0.0-beta.5`.
-- Both packages alias `main` to `1.0.x-dev`, and the explicit `1.0.x-dev` constraints allow these development versions, so you do not need to change `minimum-stability`.
-- To update, review the new commits, then replace the SHAs and run `composer update santosalan/sealcomms-php santosalan/sealcomms-laravel`.
+- Commit your `composer.lock`: it records the exact commit of each package, so an install never picks up code you have not reviewed.
+- To update, review the release notes and the diff, then run `composer update santosalan/sealcomms-php santosalan/sealcomms-laravel`.
 
-To work from local checkouts, use `path` repositories that point at the two directories instead of `vcs`.
+To work from local checkouts, declare `path` repositories that point at the two directories in your application's `composer.json`.
 
 If PHP has no `ext-redis`, install Predis and tell Laravel to use it:
 
